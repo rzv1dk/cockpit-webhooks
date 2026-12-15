@@ -1,6 +1,6 @@
 "use strict";
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const VERSION_LABEL = VERSION;
 function h(tag, attrs, ...children) {
     const el = document.createElement(tag);
@@ -19,6 +19,11 @@ function h(tag, attrs, ...children) {
     return el;
 }
 const ICONS = {
+    overview: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    warn: '<path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17h.01"/>',
+    play: '<circle cx="12" cy="12" r="9"/><path d="M10 8.5l5 3.5-5 3.5z"/>',
+    pause: '<circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/>',
+    listen: '<path d="M12 12h.01"/><path d="M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7"/><path d="M5.6 18.4a9 9 0 0 1 0-12.8M18.4 5.6a9 9 0 0 1 0 12.8"/>',
     webhooks: '<path d="M9 7a3 3 0 1 1 4.5 2.6L16 14"/><path d="M6.5 11.5A3 3 0 1 0 9 16h6"/><path d="M16 14a3 3 0 1 1-1 4"/>',
     logs: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>',
@@ -45,7 +50,7 @@ const badge = (label, kind = "") => h("span", { class: `badge ${kind}` }, label)
 const panel = (title, ...content) => h("div", { class: "panel" }, h("div", { class: "panel-title" }, title), h("div", { class: "panel-body" }, ...content));
 const banner = (kind, ...content) => h("div", { class: `banner ${kind}` }, h("div", { class: "txt" }, ...content));
 const state = {
-    page: "webhooks", admin: null,
+    page: "overview", admin: null,
     hooks: null, hooksError: "", hooksBusy: false, hookOutput: null, hookWorking: "",
     logs: null, logsError: "", logsBusy: false, logType: "all", logHours: 24, logSearch: "", about: null,
 };
@@ -354,6 +359,51 @@ function logsPage() {
     ];
 }
 
+/* ---------- Overview: the webhooks at a glance ---------- */
+function overviewPage() {
+    const data = state.hooks;
+    const head = title("Overview", "The server's webhooks at a glance: whether calls are accepted, failures and the latest calls.");
+    const version = typeof PluginUpdate === "undefined" ? null : panel("Webhooks version", PluginUpdate.panel({ name: "Webhooks",
+        repo: "rzv1dk/cockpit-webhooks", installer: "webhooks", version: VERSION, versionFile: "VERSION" }));
+    if (!data) return [head, state.hooksError ? banner("bad", state.hooksError) : h("p", {}, state.hooksBusy ? "Loading webhooks…" : ""), version];
+    const list = data.hooks, l = data.listener;
+    const failed = list.filter(x => x.enabled && ["failed", "timeout"].includes(x.result));
+    const running = list.filter(x => x.result === "running");
+    const disabled = list.filter(x => !x.enabled);
+    const calls = list.filter(x => x.lastCall).sort((a, b) => b.lastCall.at - a.lastCall.at).slice(0, 6);
+    const runs = list.filter(x => x.last).sort((a, b) => b.last - a.last).slice(0, 6);
+    const go = page => cockpit.location.go([page]);
+    const tile = (ic, color, label, value, sub, action) => h("button", { type: "button", class: "tile", onclick: action },
+        h("span", { class: `tic ${color}` }, icon(ic)), h("span", {}, h("div", { class: "ts" }, label), h("div", { class: "tt big" }, value), sub ? h("div", { class: "ts" }, sub) : null));
+    const listening = l.enabled && l.active === "active";
+    const rows = (hooks, cells, empty) => hooks.length ? h("table", { class: "grid ov-table" },
+        h("tbody", {}, hooks.map(x => h("tr", { class: "ov-row", onclick: () => go("webhooks") },
+            h("td", {}, h("div", { class: "name" }, x.name), h("div", { class: "sub" }, x.kind === "task" ? `Starts the task: ${x.taskName}` : `as ${x.user}`)),
+            ...cells(x)))))
+        : h("p", { class: "empty" }, empty);
+    return [head,
+        data.timezone ? h("p", { class: "help zone-note" }, `Times are in the server's time zone, ${data.timezone}.`) : null,
+        !data.systemd ? banner("warn", "Webhooks need systemd, which isn't running here.") : null,
+        failed.length ? banner("bad", h("b", {}, `${failed.length} webhook${failed.length === 1 ? "" : "s"} failed on the last run: `),
+            failed.slice(0, 4).map(x => x.name).join(", "), failed.length > 4 ? ` and ${failed.length - 4} more` : "", ". ",
+            button("See webhooks", () => go("webhooks"))) : null,
+        l.enabled && !listening ? banner("bad", "The listener is on but not running, so calls aren't answered. ", button("See Settings", () => go("settings"))) : null,
+        h("div", { class: "tiles ov-tiles" },
+            tile("webhooks", "c-blue", "Webhooks", String(list.length), `${list.length - disabled.length} enabled`, () => go("webhooks")),
+            tile("listen", listening ? "c-green" : l.enabled ? "c-amber" : "c-slate", "Listener", listening ? "Listening" : l.enabled ? "Not running" : "Off",
+                l.enabled ? `${l.tls ? "HTTPS" : "HTTP"} on port ${l.port}` : "Turn on in Settings", () => go("settings")),
+            tile("warn", failed.length ? "c-amber" : "c-green", "Failed", String(failed.length), failed.length ? "on their last run" : "No failures", () => go("webhooks")),
+            tile("play", "c-teal", "Running now", String(running.length), running.length ? running.map(x => x.name).slice(0, 2).join(", ") : "Nothing running", () => go("webhooks")),
+            tile("pause", "c-slate", "Disabled", String(disabled.length), disabled.length ? "calls are refused" : "All enabled", () => go("webhooks"))),
+        h("div", { class: "ov-cols" },
+            panel("Latest calls", rows(calls, x => [h("td", { class: "nowrap" }, whenText(x.lastCall.at), h("div", { class: "sub mono" }, x.lastCall.from)),
+                h("td", { class: "ov-status" }, badge(`${x.lastCall.code} ${CALL_CODES[x.lastCall.code] || ""}`.trim(), x.lastCall.code === 202 ? "ok" : x.lastCall.code >= 500 ? "bad" : "warn"))],
+                "No calls yet.")),
+            panel("Latest runs", rows(runs, x => [h("td", { class: "nowrap" }, whenText(x.last)), h("td", { class: "ov-status" }, resultBadge(x.result))],
+                "Nothing has run yet."))),
+        version];
+}
+
 /* ---------- Settings: failure alerts or the webhook listener, and where things are kept ---------- */
 async function loadAbout() {
     try { state.about = await SYS.about() } catch (e) { state.about = { error: e.message } }
@@ -387,13 +437,13 @@ function settingsPage() {
 /* ---------- The page shell ---------- */
 const NETWORK = "/cockpit-network";
 const openNetwork = page => cockpit.jump(`${NETWORK}/${page}`);
-/* The sidebar: the webhooks, Logs and Settings. */
+/* The sidebar: Overview, the webhooks, Logs and Settings. */
 const BRAND = ["Webhooks", "webhooks"];  // the name in the top bar, and its icon
-const NAV = [["webhooks", "Webhooks", "webhooks"], ["logs", "Logs", "logs"], ["settings", "Settings", "settings"]];
-const pages = { webhooks: webhooksPage, logs: logsPage, settings: settingsPage };
+const NAV = [["overview", "Overview", "overview"], ["webhooks", "Webhooks", "webhooks"], ["logs", "Logs", "logs"], ["settings", "Settings", "settings"]];
+const pages = { overview: overviewPage, webhooks: webhooksPage, logs: logsPage, settings: settingsPage };
 function loadPage() {
     if (state.admin !== true) return;
-    if (state.page === "webhooks" || state.page === "settings") void loadHooks();
+    if (["overview", "webhooks", "settings"].includes(state.page)) void loadHooks();
     if (state.page === "logs") void loadLogs();
     if (state.page === "settings") void loadAbout();
 }

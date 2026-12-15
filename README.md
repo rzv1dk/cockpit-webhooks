@@ -1,8 +1,12 @@
 # Webhooks for Cockpit
 
-A [Cockpit](https://cockpit-project.org/) plugin that gives another system (Home Assistant, a CI pipeline, a NAS, a phone shortcut) a secret link that runs something on this server: a command as a chosen account, or one of the server's scheduled tasks (a systemd timer). It appears under **System** in Cockpit's menu as **Webhooks**, with **Webhooks**, **Logs** and **Settings** in its sidebar, in the same layout as Settings, Scheduled Tasks, Network, Storage Console, Cloud Sync and Media Manager. It opens only with Cockpit's administrative access: in limited access it shows a lock screen and reads nothing.
+A [Cockpit](https://cockpit-project.org/) plugin that gives another system (Home Assistant, a CI pipeline, a NAS, a phone shortcut) a secret link that runs something on this server: a command as a chosen account, or one of the server's scheduled tasks (a systemd timer). It appears under **System** in Cockpit's menu as **Webhooks**, with **Overview**, **Webhooks**, **Logs** and **Settings** in its sidebar, in the same layout as Settings, Scheduled Tasks, Network, Storage Console, Cloud Sync and Media Manager. It opens only with Cockpit's administrative access: in limited access it shows a lock screen and reads nothing.
 
 ## Pages
+
+### Overview
+
+The first page: tiles for the number of webhooks, the listener (listening, not running or off, with its protocol and port), webhooks that failed on their last run, those running now and disabled ones, each opening the matching page; a warning naming any failed webhooks or a listener that should be running but isn't; and the latest calls (when, from where and the answer) and runs. **Version** (at the bottom) shows the installed version and the newest on GitHub (the latest release, or the main branch if it is newer; checked once an hour, or on **Check again**). When a newer one is there, **Update now** installs it with the Updates plugin's installer and shows its output; then **Reload Cockpit** loads it. Updating needs [Updates](https://github.com/rzv1dk/cockpit-settings) installed.
 
 ### Webhooks
 

@@ -18,7 +18,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for f in webhooks-system.js app.js; do node --check "$f"; done
+          for f in plugin-update.js webhooks-system.js app.js; do node --check "$f"; done
           python3 -m py_compile cockpit-webhooks-runner
           pip install --quiet pyflakes && python3 -m pyflakes cockpit-webhooks-runner
           grep -Fx "VERSION = \"$(cat VERSION)\"" cockpit-webhooks-runner
@@ -42,7 +42,7 @@ jobs:
           set -euo pipefail
           version=$(cat VERSION)
           mkdir -p build/stage/cockpit-webhooks
-          install -m 0644 webhooks-system.js app.js app.css index.html manifest.json README.md VERSION LICENSE build/stage/cockpit-webhooks/
+          install -m 0644 plugin-update.js webhooks-system.js app.js app.css index.html manifest.json README.md VERSION LICENSE build/stage/cockpit-webhooks/
           install -m 0755 cockpit-webhooks-runner build/stage/cockpit-webhooks/
           tar -C build/stage --owner=0 --group=0 --numeric-owner -czf "build/cockpit-webhooks-v${version}.tar.gz" cockpit-webhooks
           install -m 0644 install.sh build/install.sh

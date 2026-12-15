@@ -18,7 +18,7 @@ SERVER = r"""
 window.ranCommands = [];
 const NOW = Math.floor(Date.now() / 1000);
 const can = (run, pause, edit, del, output) => ({run, pause, edit, delete: del, output});
-const HOOKS = {systemd: true, timezone: "Australia/Adelaide", accounts: ["root", "tester"],
+const HOOKS = {systemd: true, timezone: "Etc/UTC", accounts: ["root", "tester"],
     tasks: [{id: "timer:cockpit-task-nightly-report.timer", name: "Write a nightly report"}],
     listener: {enabled: true, port: 9091, tls: true, binds: ["iface:tailscale0"], active: "active", problem: "", certificate: true, firewall: "",
         interfaces: [{interface: "lo", addresses: ["127.0.0.1"], up: true}, {interface: "eth0", addresses: ["192.0.2.10"], up: true},
@@ -34,12 +34,14 @@ const RUNS = [{id: "a".repeat(32), start: NOW - 80000, end: NOW - 79990, result:
               {id: "b".repeat(32), start: NOW - 166400, end: NOW - 162800, result: "timeout", exit: null, lines: 9}];
 window.stubSpawn = (argv, input) => {
     window.ranCommands.push(argv);
+    if (argv[0] === "curl") return argv[argv.length - 1].includes("api.github.com") ? JSON.stringify({tag_name: "v1.0.0"}) : "9.9.9\n";
+    if (argv[0] === "/usr/local/sbin/cockpit-plugins-update") return "== webhooks\n  installing 9.9.9\n";
     const runner = argv.indexOf("/usr/local/sbin/cockpit-webhooks-runner");
     if (runner >= 0) {
         const [command, arg] = argv.slice(runner + 1);
         if (command === "logs") {
             window.logArgs = argv.slice(runner + 2);
-            return JSON.stringify({timezone: "Australia/Adelaide", hours: 24, truncated: false, entries: [
+            return JSON.stringify({timezone: "Etc/UTC", hours: 24, truncated: false, entries: [
                 {at: NOW - 600, type: "call", level: "info", title: "deploy-site called", message: "From 100.64.0.9, answered 202"},
                 {at: NOW - 590, type: "run", level: "info", title: "deploy-site finished", message: "Finished cockpit-hook-deploy-site.service."},
                 {at: NOW - 900, type: "change", level: "info", title: "created Deploy the site", message: "by tester", ref: "20261215T010000Z-abcdef12"}]});
@@ -47,7 +49,7 @@ window.stubSpawn = (argv, input) => {
         if (command === "log") return JSON.stringify({text: "created Deploy the site\\nBy: tester\\n"});
         if (command === "about") return JSON.stringify({version: "%s", runner: "/usr/local/sbin/cockpit-webhooks-runner",
             settings: "/etc/cockpit-webhooks/webhooks.json", scripts: "/etc/cockpit-webhooks/webhooks", logs: "/var/log/cockpit-webhooks",
-            listener: "cockpit-webhooks.service", timezone: "Australia/Adelaide", systemd: true});
+            listener: "cockpit-webhooks.service", timezone: "Etc/UTC", systemd: true});
         if (command === "hooks") return JSON.stringify(HOOKS);
         if (command === "hook-save") { window.savedHook = JSON.parse(input || "{}"); return JSON.stringify({saved: window.savedHook.name || "deploy-site"}); }
         if (command === "listener-save") { window.savedListener = JSON.parse(input || "{}"); return JSON.stringify(HOOKS.listener); }
@@ -104,15 +106,30 @@ with tempfile.TemporaryDirectory() as folder:
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.add_init_script(SERVER)
-        for n, (sub, heading) in enumerate((("", "Webhooks"), ("logs", "Logs"), ("settings", "Settings"))):
+        for n, (sub, heading) in enumerate((("", "Overview"), ("webhooks", "Webhooks"), ("logs", "Logs"), ("settings", "Settings"))):
             page.goto(f"{base}?n=p{n}" + (f"#/{sub}" if sub else ""))
             page.wait_for_selector(f"h1:text-is('{heading}')", timeout=10000)
             page.wait_for_selector(".topbar .chip:has-text('Administrator')", timeout=10000)
-            assert page.locator(".sidebar a").all_inner_texts() == ["Webhooks", "Logs", "Settings"]
+            assert page.locator(".sidebar a").all_inner_texts() == ["Overview", "Webhooks", "Logs", "Settings"]
             assert page.locator(f".topbar .brand:has-text('Webhooks')").count() == 1 and page.locator(f".topbar .brand:has-text('v{VERSION}')").count() == 1
-            shots(page, sub or "list")
+            shots(page, sub or "overview")
+        # Overview: counts, the listener, the latest calls and runs, and the version check with its one-click update.
+        page.goto(f"{base}?n=50")
+        page.wait_for_selector(".ov-tiles .tile:has-text('Listener') >> text=Listening", timeout=10000)
+        tiles = {t.split("\n")[0]: t.split("\n")[1] for t in page.locator(".ov-tiles .tile").all_inner_texts()}
+        assert tiles == {"Webhooks": "2", "Listener": "Listening", "Failed": "0", "Running now": "0", "Disabled": "1"}, tiles
+        assert page.locator(".panel:has(.panel-title:text-is('Latest calls')) >> text=202 Started").count() == 1
+        page.wait_for_selector(".pu >> text=Update available: v9.9.9 (main branch)", timeout=10000)
+        page.once("dialog", lambda d: d.accept())
+        page.click(".pu button:text-is('Update now')")
+        page.wait_for_selector(".pu >> text=Finished: reload Cockpit to load the new version", timeout=10000)
+        assert ["/usr/local/sbin/cockpit-plugins-update", "--user", "tester", "--only", "webhooks"] in page.evaluate("window.ranCommands")
+        page.evaluate("sessionStorage.clear()")
+        shots(page, "overview-updated", ready=".pu", reload=False)
+        page.click(".ov-tiles .tile:has-text('Webhooks')")
+        page.wait_for_selector("h1:text-is('Webhooks')", timeout=10000)
         # Webhooks: the list, history with calls, a new webhook that starts a task, and the listener's addresses.
-        page.goto(f"{base}?n=60")
+        page.goto(f"{base}?n=60#/webhooks")
         page.wait_for_selector(".hook-table tr:has-text('Deploy the site') >> text=100.64.0.9", timeout=10000)
         assert page.locator(".hook-table tr:has-text('Report now') >> text=Disabled").count() == 1
         assert page.locator(".hook-table tr:has-text('Report now') button:text-is('Enable')").count() == 1
@@ -177,4 +194,4 @@ with tempfile.TemporaryDirectory() as folder:
         browser.close()
     server.shutdown()
     assert not errors, errors
-print("Webhooks pages drew in Chrome without errors; the list, history, the webhook dialog, the listener, Logs and the lock screen work.")
+print("Webhooks pages drew in Chrome without errors; the overview, version check and update, the list, history, the webhook dialog, the listener, Logs and the lock screen work.")
