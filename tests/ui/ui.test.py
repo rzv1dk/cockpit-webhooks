@@ -26,6 +26,7 @@ const HOOKS = {systemd: true, timezone: "Etc/UTC", accounts: ["root", "tester"],
                      {interface: "docker0", addresses: ["172.17.0.1"], up: false}, {interface: "veth1a2b3c", addresses: [], up: true}]},
     hooks: [{id: "deploy-site", name: "Deploy the site", description: "Deploy the site", kind: "command", command: "cd /srv/site && git pull",
              user: "tester", allowGet: false, enabled: true, timeLimit: 15, urls: ["https://100.64.0.5:9091/hook/" + "s".repeat(43)],
+             sources: ["192.0.2.0/24"], signed: true, signSecret: "c0ffee".repeat(8), passData: true, fields: ["ref"], fieldEnv: {ref: "WEBHOOK_REF"},
              last: NOW - 600, result: "success", lastCall: {at: NOW - 600, from: "100.64.0.9", code: 202}},
             {id: "report-now", name: "Report now", description: "Report now", kind: "task", task: "timer:cockpit-task-nightly-report.timer",
              taskName: "Write a nightly report", user: "root", allowGet: true, enabled: false, timeLimit: 0,
@@ -158,6 +159,23 @@ with tempfile.TemporaryDirectory() as folder:
         page.wait_for_function("window.savedHook", timeout=10000)
         hook = page.evaluate("window.savedHook")
         assert hook["kind"] == "task" and hook["task"] == "timer:cockpit-task-nightly-report.timer" and hook["name"] == "report-now-2", hook
+        page.wait_for_selector(".overlay", state="detached", timeout=10000)
+        # Signed calls, allowed sources and call data in the editor.
+        assert page.locator(".hook-table tr:has-text('Deploy the site') >> text=/signed/").count() == 1
+        page.evaluate("window.savedHook = null")
+        page.click(".hook-table tr:has-text('Deploy the site') button:text-is('Edit')")
+        assert page.input_value(".modal input[aria-label='Signing secret']") == "c0ffee" * 8
+        assert page.input_value(".modal input[aria-label='Allowed sources']") == "192.0.2.0/24"
+        page.fill(".modal input[aria-label='Fields']", "ref repository.full_name")
+        assert "$WEBHOOK_REPOSITORY_FULL_NAME" in page.locator(".modal .frow:has(input[aria-label='Fields']) .help").inner_text()
+        shots(page, "webhooks-edit-security", ready=".modal", reload=False)
+        page.uncheck(".modal input[aria-label='Require a signature']")
+        assert not page.locator(".modal input[aria-label='Signing secret']").is_visible()
+        page.fill(".modal input[aria-label='Allowed sources']", "192.0.2.0/24, 2001:db8::/32")
+        page.locator(".modal button:text-is('Save')").click()
+        page.wait_for_function("window.savedHook", timeout=10000)
+        hook = page.evaluate("window.savedHook")
+        assert hook["signed"] is False and hook["sources"] == "192.0.2.0/24, 2001:db8::/32" and hook["passData"] is True and hook["fields"] == "ref repository.full_name", hook
         page.wait_for_selector(".overlay", state="detached", timeout=10000)
         # Webhook logs: calls the listener answered.
         page.click(".sidebar a:has-text('Logs')")

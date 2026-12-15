@@ -4,11 +4,13 @@ runs the listener that answers them, and keeps their runs and calls for the page
 checks every value before use, and never runs a shell for the page."""
 import datetime
 import fcntl
+import ipaddress
 import json
 import os
 import pwd
 import re
 import secrets
+import shlex
 import shutil
 import socket
 import subprocess
@@ -18,7 +20,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 RUNNER = "/usr/local/sbin/cockpit-webhooks-runner"
 ETC = Path("/etc/cockpit-webhooks")
 STATE = Path("/var/lib/cockpit-webhooks")
@@ -280,6 +282,8 @@ Restart=on-failure
 RestartSec=5
 ProtectSystem=strict
 ReadWritePaths={STATE}
+RuntimeDirectory=cockpit-webhooks
+RuntimeDirectoryPreserve=yes
 ProtectHome=yes
 PrivateTmp=yes
 
@@ -443,6 +447,8 @@ def list_hooks():
         if hook.get("kind") == "command":
             try:
                 script = (HOOK_SCRIPTS / f"{name}.sh").read_text().split("\n", 2)[2].rstrip("\n")
+                if hook.get("passData") and script.startswith(f"[ -r {CALL_DATA}/"):
+                    script = script.split("\n", 1)[1] if "\n" in script else ""
             except (OSError, IndexError):
                 pass
         hooks.append({"id": name, "name": hook.get("description") or name, "description": hook.get("description") or "",
@@ -450,11 +456,132 @@ def list_hooks():
                       "user": hook.get("user") or "root", "allowGet": hook.get("allowGet") is True,
                       "enabled": hook.get("enabled", True) is not False, "timeLimit": hook.get("timeLimit") or 0,
                       "urls": hook_urls(data["listener"], hook.get("token", "")), "last": last, "result": result,
+                      "sources": hook.get("sources") or [], "signed": hook.get("signed") is True, "signSecret": hook.get("signSecret", ""),
+                      "passData": hook.get("passData") is True, "fields": hook.get("fields") or [],
+                      "fieldEnv": {f: field_env(f) for f in hook.get("fields") or []},
                       "lastCall": calls.get(name)})
     tasks = [{"id": t["id"], "name": t["name"]} for t in list_tasks()["tasks"]
              if t["kind"] in ("timer", "usertimer") and t["can"]["run"]] if has_systemd() else []
     return {"hooks": hooks, "listener": listener_state(), "accounts": task_accounts(), "tasks": tasks,
             "systemd": has_systemd(), "timezone": server_timezone()}
+
+
+FIELD_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
+MAX_FIELDS = 20
+CALL_DATA = RUN / "call-data"
+
+
+def clean_sources(value):
+    """Allowed source addresses: networks or single addresses, IPv4 or IPv6. Empty allows any address."""
+    items = [x for x in re.split(r"[\s,]+", value) if x] if isinstance(value, str) else value if isinstance(value, list) else None
+    if items is None or len(items) > 50:
+        raise RuntimeError("Allowed sources: up to 50 addresses or networks, like 192.0.2.0/24.")
+    out = []
+    for item in items:
+        try:
+            net = ipaddress.ip_network(str(item).strip(), strict=False)
+        except ValueError:
+            raise RuntimeError(f"Allowed sources: {item} isn't an address or network, like 192.0.2.0/24.") from None
+        if str(net) not in out:
+            out.append(str(net))
+    return out
+
+
+def source_allowed(sources, address):
+    if not sources:
+        return True
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return any(ip in ipaddress.ip_network(n) for n in sources)
+
+
+def clean_fields(value):
+    items = [x for x in re.split(r"[\s,]+", value) if x] if isinstance(value, str) else value if isinstance(value, list) else None
+    if items is None or len(items) > MAX_FIELDS or not all(isinstance(x, str) and FIELD_RE.fullmatch(x) for x in items):
+        raise RuntimeError(f"Call data: up to {MAX_FIELDS} field names, like ref or repository.full_name (letters, digits, _ . -).")
+    return list(dict.fromkeys(items))
+
+
+def field_env(name):
+    return "WEBHOOK_" + re.sub(r"[^A-Za-z0-9]", "_", name).upper()
+
+
+def signature_ok(secret, body, headers):
+    """GitHub-style: X-Hub-Signature-256: sha256=HMAC-SHA256(secret, body) in hex. Gitea and Gogs send the hex alone."""
+    import hashlib
+    import hmac
+    want = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    given = headers.get("X-Hub-Signature-256") or ""
+    if given.lower().startswith("sha256="):
+        given = given[7:]
+    else:
+        given = headers.get("X-Gitea-Signature") or headers.get("X-Gogs-Signature") or headers.get("X-Signature-256") or given
+    return bool(given) and hmac.compare_digest(want, given.strip().lower())
+
+
+def call_values(fields, body, content_type, query):
+    """The chosen fields from the call: the query string first, then the JSON (dotted paths) or form body.
+    The field body is the whole body."""
+    import urllib.parse
+    params = urllib.parse.parse_qs(query, keep_blank_values=True)
+    document = None
+    if "json" in (content_type or "") or body[:1] in (b"{", b"["):
+        try:
+            document = json.loads(body.decode("utf-8"))
+        except ValueError:
+            document = None
+    form = {}
+    if document is None and "x-www-form-urlencoded" in (content_type or ""):
+        form = urllib.parse.parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
+        if "payload" in form:  # GitHub's form delivery: the JSON is in payload
+            try:
+                document = json.loads(form["payload"][0])
+            except ValueError:
+                pass
+    values = {}
+    for field in fields:
+        value = None
+        if field == "body":
+            value = body[:65536].decode("utf-8", "replace")
+        elif field in params:
+            value = params[field][0]
+        elif field in form:
+            value = form[field][0]
+        elif document is not None:
+            value = document
+            for part in field.split("."):
+                if isinstance(value, dict) and part in value:
+                    value = value[part]
+                elif isinstance(value, list) and part.isdigit() and int(part) < len(value):
+                    value = value[int(part)]
+                else:
+                    value = None
+                    break
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            value = json.dumps(value) if isinstance(value, (dict, list)) else "true" if value is True else "false" if value is False else str(value)
+        values[field_env(field)] = value.replace("\0", "")[:65536 if field == "body" else 4096]
+    return values
+
+
+def write_call_data(name, user, values):
+    """The call's data for the command, as shell assignments only its account can read. Values are quoted, never run."""
+    CALL_DATA.mkdir(parents=True, exist_ok=True, mode=0o755)
+    path = CALL_DATA / f"{name}.env"
+    temp = path.with_suffix(".tmp")
+    temp.write_text("".join(f"export {k}={shlex.quote(v)}\n" for k, v in sorted(values.items())))
+    temp.chmod(0o600)
+    try:
+        entry = pwd.getpwnam(user)
+        os.chown(temp, entry.pw_uid, entry.pw_gid)
+    except (KeyError, PermissionError):
+        pass
+    temp.replace(path)
 
 
 def hook_unit_text(name, hook, command_script):
@@ -492,7 +619,20 @@ def hook_save(request):
     limit = request.get("timeLimit", 0)
     if limit not in TIME_LIMITS:
         raise RuntimeError("Choose a time limit from the list.")
+    sources = clean_sources(request.get("sources") or [])
+    signed = request.get("signed") is True
+    secret = request.get("signSecret")
+    if signed:
+        if secret in (None, ""):
+            secret = (old or {}).get("signSecret") or secrets.token_hex(24)
+        if not isinstance(secret, str) or not re.fullmatch(r"[\x21-\x7e]{16,200}", secret):
+            raise RuntimeError("The signing secret is 16 to 200 characters, without spaces.")
+    pass_data = request.get("passData") is True and kind == "command"
+    fields = clean_fields(request.get("fields") or []) if pass_data else []
+    if pass_data and not fields:
+        raise RuntimeError("Call data: name at least one field to pass to the command.")
     hook = {"description": description, "kind": kind, "allowGet": request.get("allowGet") is True,
+            "sources": sources, "signed": signed, **({"signSecret": secret} if signed else {}), "passData": pass_data, "fields": fields,
             "enabled": request.get("enabled", True) is not False, "timeLimit": limit,
             "token": (old or {}).get("token") if old and not request.get("newSecret") else secrets.token_urlsafe(32),
             "created": (old or {}).get("created") or int(time.time())}
@@ -514,7 +654,9 @@ def hook_save(request):
     HOOK_SCRIPTS.mkdir(parents=True, exist_ok=True, mode=0o755)
     script = HOOK_SCRIPTS / f"{name}.sh"
     if kind == "command":
-        script.write_text(f"#!/bin/sh\n{TASK_MARK} Webhook {name}.\n{command.rstrip()}\n")
+        data_line = (f"[ -r {CALL_DATA}/{name}.env ] && . {CALL_DATA}/{name}.env  # the call's data: "
+                     + ", ".join(field_env(f) for f in fields) + "\n") if pass_data else ""
+        script.write_text(f"#!/bin/sh\n{TASK_MARK} Webhook {name}.\n{data_line}{command.rstrip()}\n")
         script.chmod(0o755)
     else:
         script.unlink(missing_ok=True)
@@ -669,9 +811,9 @@ def webhook_serve():
             length = int(self.headers.get("Content-Length") or 0)
             if length > 1024 * 1024:
                 return self.reply(413, "too large")
-            if length:
-                self.rfile.read(length)  # accepted and ignored: the webhook doesn't read the body
-            match = re.fullmatch(r"/hook/([A-Za-z0-9_-]{32,64})/?", self.path.split("?", 1)[0])
+            body = self.rfile.read(length) if length else b""
+            path, _, query = self.path.partition("?")
+            match = re.fullmatch(r"/hook/([A-Za-z0-9_-]{32,64})/?", path)
             hooks = hooks_data()["hooks"]
             found = None
             if match:
@@ -688,6 +830,13 @@ def webhook_serve():
             if method == "GET" and hook.get("allowGet") is not True:
                 record_call(found, self.client_address[0], 405)
                 return self.reply(405, "use POST")
+            address = self.client_address[0]
+            if not source_allowed(hook.get("sources") or [], address):
+                record_call(found, address, 403)
+                return self.reply(403, "address not allowed")
+            if hook.get("signed") and not signature_ok(hook.get("signSecret", ""), body, self.headers):
+                record_call(found, address, 401)
+                return self.reply(401, "bad or missing signature")
             unit = f"{HOOK_PREFIX}{found}.service"
             with guard:
                 if time.time() - started_at.get(found, 0) < 2:
@@ -697,6 +846,10 @@ def webhook_serve():
                     record_call(found, self.client_address[0], 409)
                     return self.reply(409, "already running")
                 started_at[found] = time.time()
+                if hook.get("passData"):
+                    values = call_values(hook.get("fields") or [], body, self.headers.get("Content-Type"), query)
+                    values["WEBHOOK_SOURCE"] = address
+                    write_call_data(found, hook.get("user") or "root", values)
             done = subprocess.run(["systemctl", "start", "--no-block", unit], capture_output=True, text=True, timeout=30)
             if done.returncode:
                 record_call(found, self.client_address[0], 500)
@@ -841,13 +994,29 @@ def about():
 
 
 # ---------- moving over from Settings or Scheduled Tasks ----------
+def refresh_listener():
+    """After an update: bring the listener's unit up to date and restart it, so it runs the new code."""
+    unit = TASK_UNITS / f"{LISTENER_UNIT}.service"
+    if not has_systemd() or not unit.is_file() or unit.is_symlink():
+        return []
+    done = []
+    if unit.read_text(errors="replace") != LISTENER_SERVICE:
+        unit.write_text(LISTENER_SERVICE)
+        tool(["systemctl", "daemon-reload"], timeout=60)
+        done.append("listener unit updated")
+    if systemctl("is-active", f"{LISTENER_UNIT}.service") == "active":
+        tool(["systemctl", "restart", f"{LISTENER_UNIT}.service"], timeout=60)
+        done.append("listener restarted")
+    return done
+
+
 def migrate():
     """Move webhooks over from where they were kept before: Settings (up to 0.6) or Scheduled Tasks 1.0. Webhook links
     and secrets stay the same; the listener is renamed and stays on if it was on. Safe to repeat."""
     done = []
     marker = STATE / "migrated"
     if marker.exists():
-        return {"done": done}
+        return {"done": refresh_listener()}
     ensure()
     ETC.mkdir(parents=True, exist_ok=True, mode=0o755)
     listener_was_on = False

@@ -489,3 +489,7 @@ h3.minor { font-size: 13px; margin: 4px 0 8px; }
 .ov-row { cursor: pointer; }
 .ov-row:hover td { background: var(--panel-2); }
 .banner .btn { margin-left: 8px; }
+.form-sec { margin: 14px 0 6px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+.hook-secret { display: flex; gap: 8px; align-items: center; max-width: 520px; }
+.hook-secret input { flex: 1; min-width: 0; }
+.hook-guards { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: middle; }

@@ -1,6 +1,6 @@
 "use strict";
 
-const VERSION = "1.3.1";
+const VERSION = "1.4.0";
 const VERSION_LABEL = VERSION;
 function h(tag, attrs, ...children) {
     const el = document.createElement(tag);
@@ -139,7 +139,9 @@ function hookRow(x) {
     return h("tr", { class: x.enabled ? "" : "paused" },
         h("td", {}, h("div", { class: "name" }, x.name),
             h("div", { class: "sub mono", title: x.command || x.taskName }, x.kind === "task" ? `Starts the task: ${x.taskName}` : (x.command || "").split("\n")[0].slice(0, 120)),
-            h("div", { class: "sub" }, x.kind === "task" ? "as the task's own account" : `as ${x.user}`, x.allowGet ? " · POST or GET" : " · POST")),
+            h("div", { class: "sub" }, x.kind === "task" ? "as the task's own account" : `as ${x.user}`, x.allowGet ? " · POST or GET" : " · POST",
+                x.signed ? " · signed" : "", x.sources?.length ? ` · from ${x.sources.length === 1 ? x.sources[0] : `${x.sources.length} networks`}` : "",
+                x.passData ? " · passes call data" : "")),
         h("td", {}, h("div", { class: "hook-url" }, h("span", { class: "mono", title: url.replace(/\/hook\/.*/, "/hook/•••") }, url.replace(/^\w+:\/\/|\/hook\/.*/g, "")),
             button("Copy link", () => void copyText(url, "the webhook link"), { title: "Copies the full link with its secret" })),
             x.urls.length > 1 ? h("div", { class: "sub" }, `or ${x.urls.length - 1} other address${x.urls.length > 2 ? "es" : ""} (in Edit)`) : null),
@@ -255,7 +257,7 @@ function webhooksPage() {
                     h("tbody", {}, data.hooks.map(hookRow)))
                 : h("p", { class: "empty" }, "No webhooks yet. New webhook makes one.")),
         out ? hookHistory(out) : null,
-        h("p", { class: "help" }, "Call a webhook with POST (or GET, if allowed) to its link, for example: curl -X POST LINK. It answers at once with 202 and {\"status\": \"started\"}, or 409 if it is still running; its output is under History. Anyone with the link can start it, so keep it secret: Edit can make a new link, which stops the old one. The request body is ignored. Calls are refused while a webhook is disabled or the listener is off."),
+        h("p", { class: "help" }, "Call a webhook with POST (or GET, if allowed) to its link, for example: curl -X POST LINK. It answers at once with 202 and {\"status\": \"started\"}, or 409 if it is still running; its output is under History. Anyone with the link can start it, so keep it secret: Edit can make a new link, which stops the old one. A webhook can also require a signature, accept calls only from chosen addresses, and pass fields from the call to its command (Edit). Calls are refused while a webhook is disabled or the listener is off."),
     ];
 }
 function hookEditor(x) {
@@ -273,15 +275,42 @@ function hookEditor(x) {
     const allowGet = h("input", { type: "checkbox", checked: Boolean(x?.allowGet) });
     const enabled = h("input", { type: "checkbox", checked: x ? x.enabled : true });
     const newSecret = h("input", { type: "checkbox" });
+    const sources = h("input", { type: "text", value: (x?.sources || []).join(", "), placeholder: "Any address", "aria-label": "Allowed sources" });
+    const signed = h("input", { type: "checkbox", checked: Boolean(x?.signed), "aria-label": "Require a signature" });
+    const signSecret = h("input", { type: "text", class: "mono", value: x?.signSecret || "", placeholder: "Made for you when left empty", "aria-label": "Signing secret", autocomplete: "off", spellcheck: "false" });
+    const signRow = row("Signing secret", h("div", { class: "hook-secret" }, signSecret,
+            button("Copy", () => void copyText(signSecret.value, "the signing secret"), { disabled: !signSecret.value }),
+            button("New", () => { const b = new Uint8Array(24); crypto.getRandomValues(b); signSecret.value = [...b].map(v => v.toString(16).padStart(2, "0")).join("") })),
+        h("span", { class: "help" }, "Calls must carry X-Hub-Signature-256: sha256=HMAC-SHA256 of the body with this secret, as GitHub sends when a webhook has a secret (Gitea's X-Gitea-Signature works too). Paste the same secret into the sender."));
+    const passData = h("input", { type: "checkbox", checked: Boolean(x?.passData), "aria-label": "Pass call data" });
+    const fields = h("input", { type: "text", class: "mono", value: (x?.fields || []).join(" "), placeholder: "ref repository.full_name", "aria-label": "Fields" });
+    const envNames = h("span", { class: "help" });
+    const showEnv = () => {
+        const names = fields.value.split(/[\s,]+/).filter(Boolean).map(f => "$WEBHOOK_" + f.replace(/[^A-Za-z0-9]/g, "_").toUpperCase());
+        envNames.textContent = (names.length ? `Available to the command as ${names.join(", ")}, and $WEBHOOK_SOURCE (the caller's address). ` : "")
+            + "Fields come from the query string or the JSON body (dotted paths such as repository.full_name; body is the whole body). Values are passed as data, never run.";
+    };
+    fields.addEventListener("input", showEnv);
+    showEnv();
+    const fieldsRow = row("Fields", fields, envNames);
     const commandRows = [row("Run as", user), row("Command", command, h("span", { class: "help" }, "Runs with /bin/sh in the account's home folder; several lines are fine."))];
     const taskRows = [row("Task", task, h("span", { class: "help" }, "Starts the task's service now, as it would run on its schedule."))];
-    const show = () => { commandRows.forEach(r => { r.hidden = kind.value !== "command" }); taskRows.forEach(r => { r.hidden = kind.value !== "task" }) };
+    const passRow = row("", h("label", { class: "check" }, passData, " Pass data from the call to the command"));
+    const show = () => {
+        commandRows.forEach(r => { r.hidden = kind.value !== "command" }); taskRows.forEach(r => { r.hidden = kind.value !== "task" });
+        signRow.hidden = !signed.checked; passRow.hidden = kind.value !== "command"; fieldsRow.hidden = kind.value !== "command" || !passData.checked;
+    };
     kind.addEventListener("change", show);
+    signed.addEventListener("change", show);
+    passData.addEventListener("change", show);
     const form = h("div", { class: "form" },
         row("Name", name, h("span", { class: "help" }, x ? "A webhook's name can't be changed." : "Lowercase letters, numbers and dashes.")),
         row("Description", description),
         row("What it does", kind), ...commandRows, ...taskRows,
-        row("Stop after", timeLimit),
+        row("Stop after", timeLimit), passRow, fieldsRow,
+        h("div", { class: "form-sec full" }, "Security"),
+        row("Allowed sources", sources, h("span", { class: "help" }, "Addresses or networks that may call, like 192.0.2.0/24 or 2001:db8::/32. Empty allows any address that can reach the listener.")),
+        row("", h("label", { class: "check" }, signed, " Require a signature")), signRow,
         row("", h("label", { class: "check" }, allowGet, " Also accept GET (for services that can't send POST)")),
         row("", h("label", { class: "check" }, enabled, " Enabled")),
         x ? row("Links", h("div", { class: "hook-links" }, x.urls.map(u => h("div", { class: "hook-url" }, h("span", { class: "mono" }, u.replace(/\/hook\/.*/, "/hook/•••")),
@@ -292,7 +321,8 @@ function hookEditor(x) {
     modal(x ? `Edit ${x.name}` : "New webhook", form, x ? "Save" : "Create", async () => {
         const saved = await SYS.hookSave({ id: x?.id, name: name.value.trim(), description: description.value.trim(), kind: kind.value,
             user: user.value, command: command.value, task: task.value, timeLimit: Number(timeLimit.value),
-            allowGet: allowGet.checked, enabled: enabled.checked, newSecret: newSecret.checked });
+            allowGet: allowGet.checked, enabled: enabled.checked, newSecret: newSecret.checked,
+            sources: sources.value, signed: signed.checked, signSecret: signSecret.value.trim(), passData: passData.checked, fields: fields.value });
         toast(x ? `Saved ${x.name}.` : `Created ${saved.saved}. Copy its link from the list.`);
         await loadHooks();
     });
