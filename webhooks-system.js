@@ -9,7 +9,7 @@ const SYS = (() => {
             p.then(resolve, e => {
                 const message = (e && e.message) || String(e);
                 reject(new Error(e?.problem === "not-found" || /No such file/.test(message)
-                    ? "The Webhooks helper isn't installed. Reinstall Webhooks from Settings > Plugins." : message));
+                    ? "The Webhooks helper isn't installed. Reinstall Webhooks from Updates > Plugins." : message));
             });
         });
     }

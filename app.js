@@ -371,9 +371,9 @@ function aboutPanel() {
             fact("Webhook commands", a?.scripts),
             fact("Listener", a?.listener),
             fact("Change records", a?.logs)),
-        a?.version && a.version !== VERSION ? banner("warn", "This page and its helper are different versions. Update Webhooks in Settings > Plugins.") : null,
+        a?.version && a.version !== VERSION ? banner("warn", "This page and its helper are different versions. Update Webhooks in Updates > Plugins.") : null,
         h("p", { class: "help" }, "Webhooks is installed, updated and removed in ",
-            h("a", { href: "#", onclick: e => { e.preventDefault(); cockpit.jump("/cockpit-settings/plugins") } }, "Settings > Plugins"),
+            h("a", { href: "#", onclick: e => { e.preventDefault(); cockpit.jump("/cockpit-settings/plugins") } }, "Updates > Plugins"),
             ". Removing it turns the listener off, so webhook links stop answering; webhooks' settings and logs are kept."));
 }
 function settingsPage() {

@@ -31,7 +31,7 @@ The pages run a root helper, `/usr/local/sbin/cockpit-webhooks-runner`, through 
 
 ## Install
 
-The easiest way is **Settings → Plugins → Install** if you use [Settings](https://github.com/rzv1dk/cockpit-settings), which also updates and removes it. From the command line, for the account you sign in to Cockpit with:
+The easiest way is **Updates → Plugins → Install** if you use [Settings](https://github.com/rzv1dk/cockpit-settings), which also updates and removes it. From the command line, for the account you sign in to Cockpit with:
 
 ```sh
 curl -fsSL https://github.com/rzv1dk/cockpit-webhooks/releases/latest/download/install.sh | sh
