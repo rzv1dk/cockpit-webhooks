@@ -759,7 +759,7 @@ def webhook_serve():
 
 # ---------- Logs: changes made here (and before, in Settings or Scheduled Tasks), runs and calls ----------
 LOG_HOURS = (1, 6, 24, 168, 720)
-OLD_LOGS = [p["logs"] for p in OLD_PLACES]
+OLD_LOGS = [p["logs"] for p in OLD_PLACES] + [Path("/var/log/cockpit-updates")]  # Settings is now Updates; its folders moved there
 
 
 def journal_json(args, limit):

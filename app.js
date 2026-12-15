@@ -415,7 +415,7 @@ function aboutPanel() {
             fact("Change records", a?.logs)),
         a?.version && a.version !== VERSION ? banner("warn", "This page and its helper are different versions. Update Webhooks in Updates > Plugins.") : null,
         h("p", { class: "help" }, "Webhooks is installed, updated and removed in ",
-            h("a", { href: "#", onclick: e => { e.preventDefault(); cockpit.jump("/cockpit-settings/plugins") } }, "Updates > Plugins"),
+            h("a", { href: "#", onclick: e => { e.preventDefault(); cockpit.jump("/cockpit-updates/plugins") } }, "Updates > Plugins"),
             ". Removing it turns the listener off, so webhook links stop answering; webhooks' settings and logs are kept."));
 }
 function settingsPage() {
@@ -423,7 +423,7 @@ function settingsPage() {
     return [title("Settings", "Alerts, where webhook calls are accepted, and where things are kept."),
         state.hooksError ? banner("bad", state.hooksError) : null,
         panel("Alerts", h("p", {}, "When a webhook's command fails, Updates' notifications can tell you, with the other plugins' alerts (Updates > Settings > Notifications)."),
-            h("div", { class: "toolbar" }, button("Open Notifications", () => cockpit.jump("/cockpit-settings/settings")))),
+            h("div", { class: "toolbar" }, button("Open Notifications", () => cockpit.jump("/cockpit-updates/settings")))),
         data ? listenerPanel(data.listener) : h("p", {}, state.hooksBusy ? "Loading…" : ""),
         aboutPanel()];
 }

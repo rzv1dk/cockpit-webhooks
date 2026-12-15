@@ -6,7 +6,7 @@ A [Cockpit](https://cockpit-project.org/) plugin that gives another system (Home
 
 ### Overview
 
-The first page: tiles for the number of webhooks, the listener (listening, not running or off, with its protocol and port), webhooks that failed on their last run, those running now and disabled ones, each opening the matching page; a warning naming any failed webhooks or a listener that should be running but isn't; and the latest calls (when, from where and the answer) and runs. **Version** (at the bottom) shows the installed version and the newest on GitHub (the latest release, or the main branch if it is newer; checked once an hour, or on **Check again**). When a newer one is there, **Update now** installs it with the Updates plugin's installer and shows its output; then **Reload Cockpit** loads it. Updating needs [Updates](https://github.com/rzv1dk/cockpit-settings) installed.
+The first page: tiles for the number of webhooks, the listener (listening, not running or off, with its protocol and port), webhooks that failed on their last run, those running now and disabled ones, each opening the matching page; a warning naming any failed webhooks or a listener that should be running but isn't; and the latest calls (when, from where and the answer) and runs. **Version** (at the bottom) shows the installed version and the newest on GitHub (the latest release, or the main branch if it is newer; checked once an hour, or on **Check again**). When a newer one is there, **Update now** installs it with the Updates plugin's installer and shows its output; then **Reload Cockpit** loads it. Updating needs [Updates](https://github.com/rzv1dk/cockpit-updates) installed.
 
 ### Webhooks
 
@@ -35,7 +35,7 @@ The pages run a root helper, `/usr/local/sbin/cockpit-webhooks-runner`, through 
 
 ## Install
 
-The easiest way is **Updates → Plugins → Install** if you use [Settings](https://github.com/rzv1dk/cockpit-settings), which also updates and removes it. From the command line, for the account you sign in to Cockpit with:
+The easiest way is **Updates → Plugins → Install** if you use [Settings](https://github.com/rzv1dk/cockpit-updates), which also updates and removes it. From the command line, for the account you sign in to Cockpit with:
 
 ```sh
 curl -fsSL https://github.com/rzv1dk/cockpit-webhooks/releases/latest/download/install.sh | sh

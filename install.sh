@@ -24,6 +24,6 @@ SUDO=""
 [ "$(id -u)" = 0 ] || SUDO="sudo"
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT INT TERM
-curl -fsSL --proto '=https' --tlsv1.2 -o "$tmp" "https://raw.githubusercontent.com/rzv1dk/cockpit-settings/main/install-all.sh"
+curl -fsSL --proto '=https' --tlsv1.2 -o "$tmp" "https://raw.githubusercontent.com/rzv1dk/cockpit-updates/main/install-all.sh"
 sh -n "$tmp"
 $SUDO sh "$tmp" --user "$user" "$mode" "$PLUGIN"
