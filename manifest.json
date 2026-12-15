@@ -6,7 +6,7 @@
     "menu": {
         "index": {
             "label": "Webhooks",
-            "order": 43,
+            "order": 45,
             "keywords": [
                 {
                     "matches": ["webhook", "webhooks", "hook", "trigger", "http trigger", "listener", "automation"]
