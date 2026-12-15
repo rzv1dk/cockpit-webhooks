@@ -1,0 +1,17 @@
+{
+    "version": 0,
+    "requires": {
+        "cockpit": "300"
+    },
+    "menu": {
+        "index": {
+            "label": "Webhooks",
+            "order": 43,
+            "keywords": [
+                {
+                    "matches": ["webhook", "webhooks", "hook", "trigger", "http trigger", "listener", "automation"]
+                }
+            ]
+        }
+    }
+}

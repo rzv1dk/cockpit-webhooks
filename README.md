@@ -1,0 +1,52 @@
+# Webhooks for Cockpit
+
+A [Cockpit](https://cockpit-project.org/) plugin that gives another system (Home Assistant, a CI pipeline, a NAS, a phone shortcut) a secret link that runs something on this server: a command as a chosen account, or one of the server's scheduled tasks (a systemd timer). It appears under **System** in Cockpit's menu as **Webhooks**, with **Webhooks**, **Logs** and **Settings** in its sidebar, in the same layout as Settings, Scheduled Tasks, Network, Storage Console, Cloud Sync and Media Manager. It opens only with Cockpit's administrative access: in limited access it shows a lock screen and reads nothing.
+
+## Pages
+
+### Webhooks
+
+**Webhooks** gives another system (Home Assistant, a CI pipeline, a NAS, a phone shortcut) a secret link that runs something on this server. Each webhook either runs its own commands as a chosen account, or starts one of the scheduled tasks (a systemd timer), and can have a time limit. It can be created, edited, enabled, disabled, run by hand, stopped and deleted, and **History** shows its recent calls (when, from which address, and the answer) and its runs with their output. **Copy link** copies the link with its secret; the list shows only the address and port. **Edit → Make a new secret link** replaces the secret, and the old link stops working.
+
+- Call it with `curl -X POST LINK` (or GET, if the webhook allows it). It answers at once: `202 {"status": "started"}`, `409` if it is still running, `429` if called again within 2 seconds, `403` while disabled, and `404` for an unknown link (after a one-second pause, to slow guessing). The request body is ignored.
+- The **Listener** (on **Settings**) is off until turned on. Choose the port (default 9091), HTTPS with Cockpit's own certificate or plain HTTP (for a private network such as Tailscale, or behind a reverse proxy), and where it accepts calls: all addresses, whole interfaces (such as `tailscale0`, which follows its addresses if they change) or single addresses. It warns when the firewall blocks the port.
+- The listener is a small service (`cockpit-webhooks.service`) that only checks the secret and starts the webhook's own service (`cockpit-hook-NAME.service`). The work runs in that service, with its account, time limit and journal. Webhook settings and secrets are in `/etc/cockpit-webhooks/webhooks.json`, readable only by root. Every change is recorded in **Logs**, and removing Webhooks turns the listener off.
+- Anyone who has a link can start that webhook, so keep links private, prefer a private network, and use HTTPS when calls cross a network you don't control.
+
+### Logs
+
+Webhook runs from the system journal, the calls the listener answered (when, from which address, and the answer), and every change made to webhooks and the listener with who made it, including changes made before Webhooks had its own plugin. Filter by type and time (the last hour to 30 days) and search; **Details** shows a change's full record.
+
+### Settings
+
+The **Listener**: whether calls are accepted, the port, HTTPS or HTTP, and which interfaces or addresses it listens on. **About** shows the version and where things are kept.
+
+## Moving over
+
+Webhooks were part of Settings (up to 0.6) and then, briefly, of Scheduled Tasks 1.0. Installing Webhooks moves them over by itself (`cockpit-webhooks-runner migrate`, safe to repeat): their commands to `/etc/cockpit-webhooks/webhooks`, their settings and secrets to `/etc/cockpit-webhooks/webhooks.json`, and their call history. Each webhook's service (`cockpit-hook-NAME.service`) points at the new folder, and the listener becomes `cockpit-webhooks.service`, staying on if it was on. Links and secrets stay the same, so callers don't need changing. Updating Settings or Scheduled Tasks with the installer brings Webhooks along when webhooks are set up.
+
+## How it works
+
+The pages run a root helper, `/usr/local/sbin/cockpit-webhooks-runner`, through Cockpit's administrative access. It takes requests as JSON, checks every value (names, accounts, ports, addresses) before using it, and records each change in `/var/log/cockpit-webhooks`, which Settings also shows in its Logs. The listener is the same helper running as a small service that only checks the secret and starts the webhook's own service.
+
+## Install
+
+The easiest way is **Settings → Plugins → Install** if you use [Settings](https://github.com/rzv1dk/cockpit-settings), which also updates and removes it. From the command line, for the account you sign in to Cockpit with:
+
+```sh
+curl -fsSL https://github.com/rzv1dk/cockpit-webhooks/releases/latest/download/install.sh | sh
+```
+
+It uses the installer shared by all the plugins, asks for `sudo`, installs the page into your account's Cockpit folder (`~/.local/share/cockpit/cockpit-webhooks`) and the helper into `/usr/local/sbin`, and moves existing webhooks over. Add `-s -- --remove` after `sh` to remove it: the listener is turned off, and webhooks' settings and logs are kept.
+
+## Tests
+
+`python3 tests/runner.test.py` checks where the listener accepts calls, the services it starts, the links it shows, and moving webhooks over, in temporary folders. `python3 tests/ui/ui.test.py` opens the pages in headless Chrome against sample data (needs `pip install playwright` and Google Chrome; `UI_SHOTS=folder` saves screenshots). The release workflow runs both.
+
+## Releases
+
+Pushing a tag such as `v1.0.0` runs `.github/workflows/release.yml`: it checks syntax and that `VERSION`, `app.js`, the helper and the tag agree, runs the tests, and publishes `cockpit-webhooks-vX.Y.Z.tar.gz`, `install.sh` and `SHA256SUMS`, signed with a GitHub artifact attestation (`gh attestation verify FILE --repo rzv1dk/cockpit-webhooks`).
+
+## License
+
+Apache License 2.0.
