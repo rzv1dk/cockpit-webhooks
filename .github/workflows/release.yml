@@ -14,11 +14,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Shared kit
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd "." && sha256sum -c --quiet "$GITHUB_WORKSPACE/kit.sha256")
+          if master=$(curl -fsSL https://raw.githubusercontent.com/rzv1dk/cockpit-settings/main/kit/kit.sha256); then
+            [ "$master" = "$(cat kit.sha256)" ] || echo "::warning::The shared kit differs from rzv1dk/cockpit-settings kit/. Copy the newer files in."
+          fi
       - name: Check syntax and versions
         shell: bash
         run: |
           set -euo pipefail
-          for f in plugin-update.js webhooks-system.js app.js; do node --check "$f"; done
+          for f in cockpit-kit.js plugin-update.js webhooks-system.js app.js; do node --check "$f"; done
           python3 -m py_compile cockpit-webhooks-runner
           pip install --quiet pyflakes && python3 -m pyflakes cockpit-webhooks-runner
           grep -Fx "VERSION = \"$(cat VERSION)\"" cockpit-webhooks-runner
@@ -36,13 +44,15 @@ jobs:
         run: |
           pip install --quiet playwright
           python3 tests/ui/ui.test.py
+          python3 -m playwright install --with-deps webkit >/dev/null
+          UI_BROWSER=webkit python3 tests/ui/ui.test.py
       - name: Build release archive
         shell: bash
         run: |
           set -euo pipefail
           version=$(cat VERSION)
           mkdir -p build/stage/cockpit-webhooks
-          install -m 0644 plugin-update.js webhooks-system.js app.js app.css index.html manifest.json README.md VERSION LICENSE build/stage/cockpit-webhooks/
+          install -m 0644 cockpit-kit.js plugin-update.js webhooks-system.js app.js app.css index.html manifest.json README.md VERSION LICENSE build/stage/cockpit-webhooks/
           install -m 0755 cockpit-webhooks-runner build/stage/cockpit-webhooks/
           tar -C build/stage --owner=0 --group=0 --numeric-owner -czf "build/cockpit-webhooks-v${version}.tar.gz" cockpit-webhooks
           install -m 0644 install.sh build/install.sh

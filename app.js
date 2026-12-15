@@ -1,6 +1,6 @@
 "use strict";
 
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 const VERSION_LABEL = VERSION;
 function h(tag, attrs, ...children) {
     const el = document.createElement(tag);
@@ -54,12 +54,7 @@ const state = {
     hooks: null, hooksError: "", hooksBusy: false, hookOutput: null, hookWorking: "",
     logs: null, logsError: "", logsBusy: false, logType: "all", logHours: 24, logSearch: "", about: null,
 };
-function toast(message, bad = false) {
-    let box = document.querySelector(".toasts");
-    if (!box) { box = h("div", { class: "toasts" }); document.body.append(box) }
-    const t = h("div", { class: `toast ${bad ? "bad" : ""}`, role: "status" }, message);
-    box.append(t); setTimeout(() => t.remove(), bad ? 10000 : 4000);
-}
+const toast = (message, bad = false) => Kit.toast(message, bad);
 function modal(title, content, label, action) {
     const err = h("div", { class: "err", role: "alert" });
     const submit = action ? button(label, save, { kind: "primary" }) : null;
@@ -113,8 +108,8 @@ async function loadHooks() {
     finally { state.hooksBusy = false; render() }
 }
 async function hookDo(x, action, run = null) {
-    if (action === "delete" && !window.confirm(`Delete the webhook "${x.name}"? Its link stops working.`)) return;
-    if (action === "stop" && !window.confirm(`Stop "${x.name}" now?`)) return;
+    if (action === "delete" && !await Kit.confirm({ title: `Delete ${x.name}`, message: "Its link stops working.", confirmLabel: "Delete", danger: true })) return;
+    if (action === "stop" && !await Kit.confirm({ title: `Stop ${x.name}`, message: "The run is ended now.", confirmLabel: "Stop", danger: true })) return;
     state.hookWorking = `${x.id}:${action}`; render();
     try {
         const result = await SYS.hookAction(action, x.id, run);
@@ -431,6 +426,8 @@ function settingsPage() {
     return [title("Settings", "Where webhook calls are accepted, and where things are kept."),
         state.hooksError ? banner("bad", state.hooksError) : null,
         data ? listenerPanel(data.listener) : h("p", {}, state.hooksBusy ? "Loading…" : ""),
+        panel("Failure alerts", h("p", {}, "When a webhook's command fails, Updates' notifications can tell you, with the other plugins' alerts (Updates > Settings > Notifications)."),
+            h("div", { class: "toolbar" }, button("Open Notifications", () => cockpit.jump("/cockpit-settings/settings")))),
         aboutPanel()];
 }
 
@@ -439,7 +436,12 @@ const NETWORK = "/cockpit-network";
 const openNetwork = page => cockpit.jump(`${NETWORK}/${page}`);
 /* The sidebar: Overview, the webhooks, Logs and Settings. */
 const BRAND = ["Webhooks", "webhooks"];  // the name in the top bar, and its icon
-const NAV = [["overview", "Overview", "overview"], ["webhooks", "Webhooks", "webhooks"], ["logs", "Logs", "logs"], ["settings", "Settings", "settings"]];
+const NAV = [
+    ["", [["overview", "Overview", "overview"]]],
+    ["Calls", [["webhooks", "Webhooks", "webhooks"]]],
+    ["System", [["logs", "Logs", "logs"], ["settings", "Settings", "settings"]]],
+];
+const NAV_IDS = NAV.flatMap(([, items]) => items.map(([id]) => id));
 const pages = { overview: overviewPage, webhooks: webhooksPage, logs: logsPage, settings: settingsPage };
 function loadPage() {
     if (state.admin !== true) return;
@@ -448,13 +450,7 @@ function loadPage() {
     if (state.page === "settings") void loadAbout();
 }
 async function refresh() { loadPage() }
-function lockedView() {
-    return h("div", { class: "locked" }, h("div", { class: "panel" }, h("div", { class: "panel-body" },
-        h("div", { class: "locked-icon" }, icon("lock")),
-        h("h1", {}, "Administrative access needed"),
-        h("p", {}, `${BRAND[0]} runs and changes commands as any account on this server, so it only opens with administrative access.`),
-        h("p", { class: "sub" }, "Use Turn on administrative access (Limited access) in Cockpit's top bar. This page opens as soon as it's on."))));
-}
+const lockedView = () => Kit.lockScreen(BRAND[0], "runs and changes commands as any account on this server");
 function render() {
     const root = document.getElementById("app");
     if (!root) return;
@@ -468,13 +464,14 @@ function render() {
             state.admin === true ? iconBtn("refresh", "Reload", refresh) : null),
         state.admin !== true ? h("div", { class: "main locked-main" }, state.admin === null ? h("p", { class: "locked" }, "Loading…") : lockedView())
             : h("div", { class: "main" },
-                h("nav", { class: "sidebar" }, NAV.map(([id, label, ic]) => h("a", { class: state.page === id ? "active" : "", href: `#/${id}`,
-                    onclick: e => { e.preventDefault(); cockpit.location.go([id]) } }, icon(ic), h("span", {}, label)))),
+                h("nav", { class: "sidebar" }, NAV.map(([section, items]) => [section ? h("div", { class: "sec" }, section) : null,
+                    items.map(([id, label, ic]) => h("a", { class: state.page === id ? "active" : "", href: `#/${id}`,
+                        onclick: e => { e.preventDefault(); cockpit.location.go([id]) } }, icon(ic), h("span", {}, label)))])),
                 h("main", { class: "content" }, pages[state.page]())));
 }
 function route() {
     const p = cockpit.location.path[0];
-    state.page = NAV.some(([id]) => id === p) ? p : NAV[0][0];
+    state.page = NAV_IDS.includes(p) ? p : NAV_IDS[0];
     render();
     loadPage();
 }

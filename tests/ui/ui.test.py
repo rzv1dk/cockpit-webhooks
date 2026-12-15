@@ -32,6 +32,7 @@ const HOOKS = {systemd: true, timezone: "Etc/UTC", accounts: ["root", "tester"],
              urls: ["https://100.64.0.5:9091/hook/" + "t".repeat(43)], last: null, result: null, lastCall: null}]};
 const RUNS = [{id: "a".repeat(32), start: NOW - 80000, end: NOW - 79990, result: "success", exit: "0", lines: 3},
               {id: "b".repeat(32), start: NOW - 166400, end: NOW - 162800, result: "timeout", exit: null, lines: 9}];
+window.kitTestConfirm = q => { (window.confirmed = window.confirmed || []).push(q.title); return true; };
 window.stubSpawn = (argv, input) => {
     window.ranCommands.push(argv);
     if (argv[0] === "curl") return argv[argv.length - 1].includes("api.github.com") ? JSON.stringify({tag_name: "v1.0.0"}) : "9.9.9\n";
@@ -101,7 +102,7 @@ with tempfile.TemporaryDirectory() as folder:
     base = f"http://127.0.0.1:{server.server_port}/cockpit-webhooks/index.html"
     errors = []
     with sync_playwright() as p:
-        browser = p.chromium.launch(channel="chrome", args=["--no-sandbox"])
+        browser = (p.webkit.launch() if os.environ.get("UI_BROWSER") == "webkit" else p.chromium.launch(channel="chrome", args=["--no-sandbox"]))
         page = browser.new_page(viewport={"width": 1280, "height": 900})
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
@@ -120,8 +121,9 @@ with tempfile.TemporaryDirectory() as folder:
         assert tiles == {"Webhooks": "2", "Listener": "Listening", "Failed": "0", "Running now": "0", "Disabled": "1"}, tiles
         assert page.locator(".panel:has(.panel-title:text-is('Latest calls')) >> text=202 Started").count() == 1
         page.wait_for_selector(".pu >> text=Update available: v9.9.9 (main branch)", timeout=10000)
-        page.once("dialog", lambda d: d.accept())
+        page.evaluate("delete window.kitTestConfirm")  # the real dialog, once
         page.click(".pu button:text-is('Update now')")
+        page.click(".ck-dialog button.ck-ok")
         page.wait_for_selector(".pu >> text=Finished: reload Cockpit to load the new version", timeout=10000)
         assert ["/usr/local/sbin/cockpit-plugins-update", "--user", "tester", "--only", "webhooks"] in page.evaluate("window.ranCommands")
         page.evaluate("sessionStorage.clear()")

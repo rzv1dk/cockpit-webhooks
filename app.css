@@ -151,7 +151,7 @@ table.grid .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, m
 .iconbtn:hover { background: var(--panel-2); border-color: var(--line); }
 .iconbtn.danger:hover { color: var(--bad); }
 
-input[type=text], input[type=password], input[type=search], select, textarea {
+input[type=text], input[type=password], input[type=search], input[type=url], input[type=number], select, textarea {
     height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); min-width: 0;
 }
 textarea { height: auto; padding: 6px 8px; }
