@@ -116,8 +116,8 @@ with tempfile.TemporaryDirectory() as folder:
             shots(page, sub or "overview")
         # Overview: counts, the listener, the latest calls and runs, and the version check with its one-click update.
         page.goto(f"{base}?n=50")
-        page.wait_for_selector(".ov-tiles .tile:has-text('Listener') >> text=Listening", timeout=10000)
-        tiles = {t.split("\n")[0]: t.split("\n")[1] for t in page.locator(".ov-tiles .tile").all_inner_texts()}
+        page.wait_for_selector(".ck-tiles .ck-tile:has-text('Listener') >> text=Listening", timeout=10000)
+        tiles = {t.split("\n")[0]: t.split("\n")[1] for t in page.locator(".ck-tiles .ck-tile").all_inner_texts()}
         assert tiles == {"Webhooks": "2", "Listener": "Listening", "Failed": "0", "Running now": "0", "Disabled": "1"}, tiles
         assert page.locator(".panel:has(.panel-title:text-is('Latest calls')) >> text=202 Started").count() == 1
         page.wait_for_selector(".pu >> text=Update available: v9.9.9 (main branch)", timeout=10000)
@@ -128,7 +128,7 @@ with tempfile.TemporaryDirectory() as folder:
         assert ["/usr/local/sbin/cockpit-plugins-update", "--user", "tester", "--only", "webhooks"] in page.evaluate("window.ranCommands")
         page.evaluate("sessionStorage.clear()")
         shots(page, "overview-updated", ready=".pu", reload=False)
-        page.click(".ov-tiles .tile:has-text('Webhooks')")
+        page.click(".ck-tiles .ck-tile:has-text('Webhooks')")
         page.wait_for_selector("h1:text-is('Webhooks')", timeout=10000)
         # Webhooks: the list, history with calls, a new webhook that starts a task, and the listener's addresses.
         page.goto(f"{base}?n=60#/webhooks")

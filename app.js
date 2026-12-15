@@ -368,8 +368,6 @@ function overviewPage() {
     const calls = list.filter(x => x.lastCall).sort((a, b) => b.lastCall.at - a.lastCall.at).slice(0, 6);
     const runs = list.filter(x => x.last).sort((a, b) => b.last - a.last).slice(0, 6);
     const go = page => cockpit.location.go([page]);
-    const tile = (ic, color, label, value, sub, action) => h("button", { type: "button", class: "tile", onclick: action },
-        h("span", { class: `tic ${color}` }, icon(ic)), h("span", {}, h("div", { class: "ts" }, label), h("div", { class: "tt big" }, value), sub ? h("div", { class: "ts" }, sub) : null));
     const listening = l.enabled && l.active === "active";
     const rows = (hooks, cells, empty) => hooks.length ? h("table", { class: "grid ov-table" },
         h("tbody", {}, hooks.map(x => h("tr", { class: "ov-row", onclick: () => go("webhooks") },
@@ -383,13 +381,12 @@ function overviewPage() {
             failed.slice(0, 4).map(x => x.name).join(", "), failed.length > 4 ? ` and ${failed.length - 4} more` : "", ". ",
             button("See webhooks", () => go("webhooks"))) : null,
         l.enabled && !listening ? banner("bad", "The listener is on but not running, so calls aren't answered. ", button("See Settings", () => go("settings"))) : null,
-        h("div", { class: "tiles ov-tiles" },
-            tile("webhooks", "c-blue", "Webhooks", String(list.length), `${list.length - disabled.length} enabled`, () => go("webhooks")),
-            tile("listen", listening ? "c-green" : l.enabled ? "c-amber" : "c-slate", "Listener", listening ? "Listening" : l.enabled ? "Not running" : "Off",
-                l.enabled ? `${l.tls ? "HTTPS" : "HTTP"} on port ${l.port}` : "Turn on in Settings", () => go("settings")),
-            tile("warn", failed.length ? "c-amber" : "c-green", "Failed", String(failed.length), failed.length ? "on their last run" : "No failures", () => go("webhooks")),
-            tile("play", "c-teal", "Running now", String(running.length), running.length ? running.map(x => x.name).slice(0, 2).join(", ") : "Nothing running", () => go("webhooks")),
-            tile("pause", "c-slate", "Disabled", String(disabled.length), disabled.length ? "calls are refused" : "All enabled", () => go("webhooks"))),
+        Kit.tiles([
+            { icon: icon("webhooks"), color: "blue", label: "Webhooks", value: String(list.length), sub: `${list.length - disabled.length} enabled`, onclick: () => go("webhooks") },
+            { icon: icon("listen"), color: listening ? "green" : l.enabled ? "amber" : "slate", label: "Listener", value: listening ? "Listening" : l.enabled ? "Not running" : "Off", sub: l.enabled ? `${l.tls ? "HTTPS" : "HTTP"} on port ${l.port}` : "Turn on in Settings", onclick: () => go("settings") },
+            { icon: icon("warn"), color: failed.length ? "amber" : "green", label: "Failed", value: String(failed.length), sub: failed.length ? "on their last run" : "No failures", onclick: () => go("webhooks") },
+            { icon: icon("play"), color: "teal", label: "Running now", value: String(running.length), sub: running.length ? running.map(x => x.name).slice(0, 2).join(", ") : "Nothing running", onclick: () => go("webhooks") },
+            { icon: icon("pause"), color: "slate", label: "Disabled", value: String(disabled.length), sub: disabled.length ? "calls are refused" : "All enabled", onclick: () => go("webhooks") }], "Status"),
         h("div", { class: "ov-cols" },
             panel("Latest calls", rows(calls, x => [h("td", { class: "nowrap" }, whenText(x.lastCall.at), h("div", { class: "sub mono" }, x.lastCall.from)),
                 h("td", { class: "ov-status" }, badge(`${x.lastCall.code} ${CALL_CODES[x.lastCall.code] || ""}`.trim(), x.lastCall.code === 202 ? "ok" : x.lastCall.code >= 500 ? "bad" : "warn"))],
@@ -423,11 +420,11 @@ function aboutPanel() {
 }
 function settingsPage() {
     const data = state.hooks;
-    return [title("Settings", "Where webhook calls are accepted, and where things are kept."),
+    return [title("Settings", "Alerts, where webhook calls are accepted, and where things are kept."),
         state.hooksError ? banner("bad", state.hooksError) : null,
-        data ? listenerPanel(data.listener) : h("p", {}, state.hooksBusy ? "Loading…" : ""),
-        panel("Failure alerts", h("p", {}, "When a webhook's command fails, Updates' notifications can tell you, with the other plugins' alerts (Updates > Settings > Notifications)."),
+        panel("Alerts", h("p", {}, "When a webhook's command fails, Updates' notifications can tell you, with the other plugins' alerts (Updates > Settings > Notifications)."),
             h("div", { class: "toolbar" }, button("Open Notifications", () => cockpit.jump("/cockpit-settings/settings")))),
+        data ? listenerPanel(data.listener) : h("p", {}, state.hooksBusy ? "Loading…" : ""),
         aboutPanel()];
 }
 
