@@ -10,6 +10,7 @@ function h(tag, attrs, ...children) {
         else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
         else if (k === "value") el.value = v;
         else if (k === "checked" || k === "disabled") el[k] = !!v;
+        else if (k === "style") el.style.cssText = v;  // CSSOM, which Cockpit's security policy allows; a style attribute is blocked
         else el.setAttribute(k, v === true ? "" : v);
     }
     for (const child of children.flat(Infinity)) {
