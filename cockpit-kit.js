@@ -47,11 +47,12 @@ const Kit = (() => {
     background: var(--panel, #fff); border: 1px solid var(--line, #dbe1e9); border-radius: 8px; padding: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
 .ck-tile:hover { border-color: var(--accent, #1673d6); }
 .ck-tile:focus-visible { outline: 2px solid var(--accent, #1673d6); outline-offset: 2px; }
-.ck-tile[disabled] { cursor: default; opacity: .6; }
+div.ck-tile { cursor: default; } div.ck-tile:hover { border-color: var(--line, #dbe1e9); }
 .ck-tic { width: 44px; height: 44px; border-radius: 10px; display: grid; place-items: center; color: #fff; flex: none; }
 .ck-tic svg { width: 22px; height: 22px; }
 .ck-tl { color: var(--muted, #6b7686); font-size: 12px; }
-.ck-tv { font-size: 22px; font-weight: 600; margin: 2px 0; line-height: 1.2; overflow-wrap: anywhere; }
+.ck-tv { font-size: 22px; font-weight: 600; margin: 2px 0; line-height: 1.2; }
+.ck-tv.word { font-size: 18px; padding: 2px 0; }
 .ck-ts { color: var(--muted, #6b7686); font-size: 12px; }
 .ck-blue { background: linear-gradient(135deg, #2f8cf0, #1660c4); } .ck-teal { background: linear-gradient(135deg, #25b5a6, #13867c); }
 .ck-amber { background: linear-gradient(135deg, #f3a83b, #d6801a); } .ck-red { background: linear-gradient(135deg, #ef5b5b, #c62f2f); }
@@ -130,9 +131,11 @@ const Kit = (() => {
     function tiles(items, title = "") {
         styles();
         const grid = el("div", { class: "ck-tiles" }, items.filter(Boolean).map(t =>
-            el("button", { type: "button", class: "ck-tile", onclick: t.onclick || null, disabled: t.onclick ? null : true, title: t.title || null },
+            el(t.onclick ? "button" : "div", { type: t.onclick ? "button" : null, class: "ck-tile", onclick: t.onclick || null, title: t.title || null },
                 el("span", { class: `ck-tic ck-${t.color || "slate"}` }, t.icon || null),
-                el("span", {}, el("div", { class: "ck-tl" }, t.label), el("div", { class: "ck-tv" }, t.value ?? "…"), t.sub ? el("div", { class: "ck-ts" }, t.sub) : null))));
+                el("span", {}, el("div", { class: "ck-tl" }, t.label),
+                    el("div", { class: /^[\d.,…%\s]+$/.test(String(t.value ?? "…")) ? "ck-tv" : "ck-tv word" }, t.value ?? "…"),
+                    t.sub ? el("div", { class: "ck-ts" }, t.sub) : null))));
         return title ? el("div", {}, el("div", { class: "ck-sec" }, title), grid) : grid;
     }
     return { VERSION, confirm, toast, lockScreen, watchAdmin, tiles };
