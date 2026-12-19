@@ -29,3 +29,15 @@
 .hook-secret { display: flex; gap: 8px; align-items: center; max-width: 520px; }
 .hook-secret input { flex: 1; min-width: 0; }
 .hook-guards { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: middle; }
+/* Row buttons on one line, in fixed slots: Run, History, Edit, Disable, Delete (the collection's button order). */
+.task-table col.c-act { width: 22.4rem; }
+.task-actions { grid-template-columns: 3.2rem 4.2rem 3.6rem 4.4rem 4.2rem; }
+@media (min-width: 1500px) {
+    .task-table col.c-act { width: 22.4rem; }
+    .task-actions { grid-template-columns: 3.2rem 4.2rem 3.6rem 4.4rem 4.2rem; }
+}
+.task-actions > .btn { height: 28px; }
+.hook-table col.c-url { width: 13rem; }
+.hook-table col.c-runs { width: 15rem; }
+.hook-table td:nth-child(3) > div:first-child { white-space: normal; overflow: visible; }
+.hook-table td:nth-child(3) .badge { margin-left: 2px; }

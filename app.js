@@ -1,6 +1,6 @@
 "use strict";
 
-const VERSION = "1.5.1";
+const VERSION = "1.5.2";
 const VERSION_LABEL = VERSION;
 function h(tag, attrs, ...children) {
     const el = document.createElement(tag);
@@ -145,14 +145,14 @@ function hookRow(x) {
         h("td", {}, h("div", { class: "hook-url" }, h("span", { class: "mono", title: url.replace(/\/hook\/.*/, "/hook/•••") }, url.replace(/^\w+:\/\/|\/hook\/.*/g, "")),
             button("Copy link", () => void copyText(url, "the webhook link"), { title: "Copies the full link with its secret" })),
             x.urls.length > 1 ? h("div", { class: "sub" }, `or ${x.urls.length - 1} other address${x.urls.length > 2 ? "es" : ""} (in Edit)`) : null),
-        h("td", {}, h("div", {}, h("span", { class: "sub" }, "Called "), x.lastCall ? whenText(x.lastCall.at) : "—"),
+        h("td", {}, h("div", {}, h("span", { class: "sub" }, "Called "), x.lastCall ? whenText(x.lastCall.at) : "—", " ",
+                x.enabled ? resultBadge(x.result) : badge("Disabled")),
             h("div", {}, h("span", { class: "sub" }, "From "), x.lastCall ? h("span", { class: "mono" }, x.lastCall.from) : "—")),
-        h("td", {}, x.enabled ? resultBadge(x.result) || h("span", { class: "sub" }, "—") : badge("Disabled")),
         h("td", { class: "act" }, h("div", { class: "row-actions task-actions" },
-            running ? act("stop", "Stop", { kind: "danger" }) : act("run", "Run now"),
-            act(x.enabled ? "disable" : "enable", x.enabled ? "Disable" : "Enable"),
+            running ? act("stop", "Stop", { kind: "danger" }) : act("run", "Run", { title: "Run it now" }),
             act("output", "History"),
             button("Edit", () => hookEditor(x), { disabled: busy }),
+            act(x.enabled ? "disable" : "enable", x.enabled ? "Disable" : "Enable"),
             act("delete", "Delete", { kind: "danger" }))));
 }
 function hookHistory(out) {
@@ -252,8 +252,8 @@ function webhooksPage() {
                 button("New webhook", () => hookEditor(null), { kind: "primary", disabled: !data?.systemd })),
             !data ? h("p", {}, state.hooksBusy ? "Loading webhooks…" : "")
                 : data.hooks.length ? h("table", { class: "grid task-table hook-table" },
-                    h("colgroup", {}, h("col"), h("col", { class: "c-url" }), h("col", { class: "c-runs" }), h("col", { class: "c-status" }), h("col", { class: "c-act" })),
-                    h("thead", {}, h("tr", {}, h("th", {}, "Webhook"), h("th", {}, "Link"), h("th", {}, "Last call"), h("th", {}, "Last status"), h("th", {}, ""))),
+                    h("colgroup", {}, h("col"), h("col", { class: "c-url" }), h("col", { class: "c-runs" }), h("col", { class: "c-act" })),
+                    h("thead", {}, h("tr", {}, h("th", {}, "Webhook"), h("th", {}, "Link"), h("th", {}, "Last call and result"), h("th", {}, ""))),
                     h("tbody", {}, data.hooks.map(hookRow)))
                 : h("p", { class: "empty" }, "No webhooks yet. New webhook makes one.")),
         out ? hookHistory(out) : null,
