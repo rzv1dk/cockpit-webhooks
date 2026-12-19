@@ -1,6 +1,6 @@
 "use strict";
 
-const VERSION = "1.4.0";
+const VERSION = "1.5.0";
 const VERSION_LABEL = VERSION;
 function h(tag, attrs, ...children) {
     const el = document.createElement(tag);
@@ -382,6 +382,7 @@ function logsPage() {
                 : h("p", { class: "empty" }, "Nothing in this time range."),
             data?.truncated || list.length > 500 ? h("p", { class: "help" }, "Showing the newest 500 entries. Choose a shorter time or search to narrow it.") : null),
         h("p", { class: "help" }, "Each webhook run's own output is under History on the Webhooks page. Changes made before Webhooks had its own plugin (in Settings or Scheduled Tasks) are included."),
+        panel("Keep logs", Kit.logControls({ name: "Webhooks", helper: ["/usr/local/sbin/cockpit-webhooks-runner"], onChange: () => void loadLogs() })),
     ];
 }
 
@@ -456,6 +457,10 @@ function settingsPage() {
         panel("Alerts", h("p", {}, "When a webhook's command fails, Updates' notifications can tell you, with the other plugins' alerts (Updates > Settings > Notifications)."),
             h("div", { class: "toolbar" }, button("Open Notifications", () => cockpit.jump("/cockpit-updates/settings")))),
         data ? listenerPanel(data.listener) : h("p", {}, state.hooksBusy ? "Loading…" : ""),
+        panel("Export and import", h("p", {}, "Save the webhooks to a file, to keep or to load on another server. Secrets aren't included: imported webhooks get new secret links (and signing secrets), so update the senders. The listener's settings are in the file for reference; turn the listener on here."),
+            Kit.settingsTransfer({ name: "Webhooks", plugin: "webhooks", filename: "webhooks-settings.json",
+                exportData: SYS.settingsExport, importData: SYS.settingsImport, onDone: () => void loadHooks(),
+                describe: d => `${d.hooks?.length ?? 0} ${d.hooks?.length === 1 ? "webhook" : "webhooks"}` })),
         aboutPanel()];
 }
 
@@ -484,7 +489,7 @@ function render() {
     if (!root) return;
     root.replaceChildren(
         h("header", { class: "topbar" }, h("div", { class: "brand", title: `${BRAND[0]} ${VERSION_LABEL}` },
-            h("span", { class: "logo" }, icon(BRAND[1])), BRAND[0], h("span", { class: "sub" }, `v${VERSION_LABEL}`)),
+            h("span", { class: "logo" }, icon(BRAND[1])), BRAND[0], h("span", { class: "sub" }, `v${VERSION_LABEL}`), typeof PluginUpdate === "undefined" || state.admin !== true ? null : PluginUpdate.badge({ name: "Webhooks", repo: "rzv1dk/cockpit-webhooks", installer: "webhooks", version: VERSION, versionFile: "VERSION" })),
             h("span", { class: "spacer" }),
             state.admin === false
                 ? h("span", { class: "chip warn", title: "Turn on administrative access in Cockpit's top bar" }, icon("lock"), "Limited access")

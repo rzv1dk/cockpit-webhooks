@@ -2,6 +2,7 @@
 """Browser test: the Webhooks pages (Webhooks, Logs, Settings) in headless Chrome with the real app.js and
 webhooks-system.js. The helper is answered with sample data (SERVER below); nothing on this machine is changed.
 Needs: pip install playwright, and Google Chrome. With UI_SHOTS set to a folder, it also saves screenshots."""
+import json
 import functools
 import http.server
 import os
@@ -53,6 +54,10 @@ window.stubSpawn = (argv, input) => {
             settings: "/etc/cockpit-webhooks/webhooks.json", scripts: "/etc/cockpit-webhooks/webhooks", logs: "/var/log/cockpit-webhooks",
             listener: "cockpit-webhooks.service", timezone: "Etc/UTC", systemd: true});
         if (command === "hooks") return JSON.stringify(HOOKS);
+        if (command === "logs-info") return JSON.stringify({keepDays: window.keepDays || 90, choices: [7, 30, 90, 180, 365, 0], records: window.logRecords ?? 12});
+        if (command === "logs-keep") { window.keepDays = Number(argv[2]); window.logRecords = 5; return JSON.stringify({keepDays: window.keepDays, choices: [7, 30, 90, 180, 365, 0], records: 5, removed: 7}); }
+        if (command === "logs-clear") { window.logsCleared = true; window.logRecords = 1; return JSON.stringify({keepDays: 90, choices: [7, 30, 90, 180, 365, 0], records: 1, removed: 12}); }
+        if (command === "settings-export") return JSON.stringify({plugin: "webhooks", version: "1.5.0", exported: "2026-12-19T00:00:00+00:00", hooks: [], listener: {}});
         if (command === "hook-save") { window.savedHook = JSON.parse(input || "{}"); return JSON.stringify({saved: window.savedHook.name || "deploy-site"}); }
         if (command === "listener-save") { window.savedListener = JSON.parse(input || "{}"); return JSON.stringify(HOOKS.listener); }
         if (command === "hook-output") return JSON.stringify({unit: "cockpit-hook-deploy-site.service", runs: RUNS.slice(0, 1), run: RUNS[0].id,
@@ -127,9 +132,12 @@ with tempfile.TemporaryDirectory() as folder:
         assert tiles == {"Webhooks": "2", "Listener": "Listening", "Failed": "0", "Running now": "0", "Disabled": "1"}, tiles
         assert page.locator(".panel:has(.panel-title:text-is('Latest calls')) >> text=202 Started").count() == 1
         page.wait_for_selector(".pu >> text=Update available: v9.9.9 (main branch)", timeout=10000)
+        # The title bar has the same check, with a one-click update that shows its progress in a dialog.
+        page.wait_for_selector(".topbar .pu-chip:text-is('Update to v9.9.9')", timeout=10000)
         page.evaluate("delete window.kitTestConfirm")  # the real dialog, once
-        page.click(".pu button:text-is('Update now')")
+        page.click(".topbar .pu-chip:text-is('Update to v9.9.9')")
         page.click(".ck-dialog button.ck-ok")
+        page.wait_for_selector(".topbar .pu-chip:text-is('Reload to finish update')", timeout=10000)
         page.wait_for_selector(".pu >> text=Finished: reload Cockpit to load the new version", timeout=10000)
         assert ["/usr/local/sbin/cockpit-plugins-update", "--user", "tester", "--only", "webhooks"] in page.evaluate("window.ranCommands")
         page.evaluate("sessionStorage.clear()")
@@ -181,6 +189,22 @@ with tempfile.TemporaryDirectory() as folder:
         page.click(".sidebar a:has-text('Logs')")
         page.wait_for_selector(".log-table >> text=From 100.64.0.9, answered 202", timeout=10000)
         assert page.evaluate("window.logArgs") == ["24"] and page.locator(".seg button:text-is('Calls')").count() == 1
+        # Keep logs: how long records are kept, and Clear logs (confirmed).
+        page.wait_for_selector(".ck-logs >> text=12 records kept", timeout=10000)
+        page.select_option(".ck-logs select", "30")
+        page.wait_for_selector(".ck-logs >> text=5 records kept", timeout=10000)
+        assert page.evaluate("window.keepDays") == 30 and page.input_value(".ck-logs select") == "30", (page.evaluate("window.keepDays"), page.input_value(".ck-logs select"))
+        page.click(".ck-logs button:text-is('Clear logs')")
+        page.wait_for_function("window.logsCleared === true", timeout=10000)
+        # Export and import settings, on Settings.
+        page.click(".sidebar a:has-text('Settings')")
+        page.wait_for_selector("button:text-is('Export settings')", timeout=10000)
+        with page.expect_download() as got:
+            page.click("button:text-is('Export settings')")
+        exported = json.loads(open(got.value.path()).read())
+        assert exported["plugin"] == "webhooks", exported
+        page.click(".sidebar a:has-text('Logs')")
+        page.wait_for_selector(".log-table", timeout=10000)
         # The listener is under Settings.
         page.click(".sidebar a:has-text('Settings')")
         page.wait_for_selector(".bind-list", timeout=10000)

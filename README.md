@@ -2,6 +2,12 @@
 
 A [Cockpit](https://cockpit-project.org/) plugin that gives another system (Home Assistant, a CI pipeline, a NAS, a phone shortcut) a secret link that runs something on this server: a command as a chosen account, or one of the server's scheduled tasks (a systemd timer). It appears under **System** in Cockpit's menu as **Webhooks**, with **Overview**, **Webhooks**, **Logs** and **Settings** in its sidebar, in the same layout as Settings, Scheduled Tasks, Network, Storage Console, Cloud Sync and Media Manager. It opens only with Cockpit's administrative access: in limited access it shows a lock screen and reads nothing.
 
+## Shared with the other plugins
+
+- **Version and one-click update in the title bar.** Next to the version number, the title bar shows whether it is the newest on GitHub (the latest release, or the main branch when that is newer). When it isn't, **Update to vX.Y.Z** installs it, with the progress in a dialog, then **Reload to finish update**. The check is kept for an hour. One-click updates need [Updates](https://github.com/rzv1dk/cockpit-updates), which installs the collection's installer.
+- **Keep logs.** Every change is recorded, with who made it, in `/var/log/cockpit-webhooks`. On the Logs page, choose how long records are kept (7 days to a year, or forever; 90 days unless changed): older ones are deleted automatically. **Clear logs** deletes them all now and keeps one record saying who cleared them.
+- **Export and import settings** (Settings): the webhooks, to keep or to load on another server. Secrets aren't included; imported webhooks get new secret links and signing secrets.
+
 ## Pages
 
 ### Overview

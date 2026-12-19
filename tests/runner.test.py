@@ -138,6 +138,28 @@ for bad in ({"signed": True, "signSecret": "short"}, {"passData": True, "fields"
         raise AssertionError(f"{bad} should be refused")
 print("Saving webhooks with signatures, sources and call data passed.")
 
+# Export and import: secrets stay out; imported webhooks get new ones; same names only change when replacing.
+exported = m.settings_export()
+hook = next(h for h in exported["hooks"] if h["name"] == "deploy")
+assert exported["plugin"] == "webhooks" and "token" not in hook and "signSecret" not in hook and hook["command"] == "true", hook
+assert m.hooks_data()["hooks"]["deploy"]["token"] not in json.dumps(exported)
+before = dict(m.hooks_data()["hooks"]["deploy"])
+data = {**exported, "hooks": [{**hook, "description": "Changed"}, {**hook, "name": "deploy-copy", "signed": True, "command": 'echo "$WEBHOOK_REF"'},
+                              {**hook, "name": "no-command", "command": ""}]}
+result = m.settings_import({"data": data})
+assert result["created"] == ["deploy-copy"] and result["skipped"] == ["deploy"] and [f["name"] for f in result["failed"]] == ["no-command"], result
+copy = m.hooks_data()["hooks"]["deploy-copy"]
+assert copy["token"] != before["token"] and copy["signed"] and len(copy["signSecret"]) == 48, "new link and secret"
+result = m.settings_import({"data": data, "replace": True})
+after = m.hooks_data()["hooks"]["deploy"]
+assert "deploy" in result["updated"] and after["description"] == "Changed" and after["token"] == before["token"], "replacing keeps the link"
+try:
+    m.settings_import({"data": {"plugin": "scheduled-tasks", "hooks": []}})
+    raise AssertionError("accepted another plugin's file")
+except RuntimeError:
+    pass
+print("Export and import of webhooks tests passed.")
+
 # The listener, for real over HTTP: unsigned, wrong source, and a good signed call whose data is written for the command.
 with socket.socket() as s:
     s.bind(("127.0.0.1", 0))

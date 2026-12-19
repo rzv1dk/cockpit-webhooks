@@ -44,6 +44,7 @@ jobs:
       - name: Simulated tests
         run: |
           python3 tests/runner.test.py
+          python3 tests/logs.test.py
       - name: Browser tests
         run: |
           pip install --quiet playwright
@@ -56,7 +57,7 @@ jobs:
           set -euo pipefail
           version=$(cat VERSION)
           mkdir -p build/stage/cockpit-webhooks
-          install -m 0644 cockpit-kit.js plugin-update.js cockpit-kit.css webhooks-system.js app.js app.css index.html manifest.json README.md VERSION LICENSE build/stage/cockpit-webhooks/
+          install -m 0644 cockpit-kit.js plugin-update.js cockpit-kit.css cockpit-layout.css webhooks-system.js app.js app.css index.html manifest.json README.md VERSION LICENSE build/stage/cockpit-webhooks/
           install -m 0755 cockpit-webhooks-runner build/stage/cockpit-webhooks/
           tar -C build/stage --owner=0 --group=0 --numeric-owner -czf "build/cockpit-webhooks-v${version}.tar.gz" cockpit-webhooks
           install -m 0644 install.sh build/install.sh

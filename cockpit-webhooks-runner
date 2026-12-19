@@ -20,7 +20,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 RUNNER = "/usr/local/sbin/cockpit-webhooks-runner"
 ETC = Path("/etc/cockpit-webhooks")
 STATE = Path("/var/lib/cockpit-webhooks")
@@ -214,6 +214,78 @@ def acting_user():
     return name or "an administrator"
 
 
+# ---------- Log retention: change records older than the chosen number of days are deleted (the same in every plugin) ----------
+KEEP_CHOICES = (7, 30, 90, 180, 365, 0)  # days; 0 keeps everything
+KEEP_DEFAULT = 90
+RECORD_NAME = re.compile(r"(\d{8}T\d{6}Z)-[0-9a-f]{8}")
+
+
+class LogSettingError(ValueError, RuntimeError):
+    """A refused log setting (a ValueError and a RuntimeError, so every helper reports it as a message)."""
+
+
+def keep_days():
+    try:
+        days = int((LOGS / ".keep-days").read_text().strip())
+    except (OSError, ValueError):
+        return KEEP_DEFAULT
+    return days if days in KEEP_CHOICES else KEEP_DEFAULT
+
+
+def change_records(older_than_days=None):
+    """This plugin's change records (ID.json and ID.log), optionally only those older than a number of days."""
+    if not LOGS.is_dir():
+        return []
+    cutoff = None
+    if older_than_days:
+        cutoff = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=older_than_days)).strftime("%Y%m%dT%H%M%SZ")
+    found = []
+    for path in LOGS.iterdir():
+        match = RECORD_NAME.fullmatch(path.stem)
+        if match and path.suffix in (".json", ".log") and not path.is_symlink() and path.is_file() and (cutoff is None or match.group(1) < cutoff):
+            found.append(path)
+    return sorted(found)
+
+
+def remove_records(paths):
+    removed = set()
+    for path in paths:
+        try:
+            path.unlink()
+            removed.add(path.stem)
+        except OSError:
+            pass
+    return len(removed)
+
+
+def prune_logs():
+    """Delete records older than the retention setting; run after each new record, so the folder never grows forever."""
+    days = keep_days()
+    return remove_records(change_records(days)) if days else 0
+
+
+def logs_info():
+    return {"keepDays": keep_days(), "choices": list(KEEP_CHOICES), "records": len({p.stem for p in change_records()})}
+
+
+def logs_keep(value):
+    if not str(value).isdigit() or int(value) not in KEEP_CHOICES:
+        raise LogSettingError("Keep logs for 7, 30, 90, 180 or 365 days, or 0 to keep them all.")
+    days = int(value)
+    LOGS.mkdir(parents=True, exist_ok=True, mode=0o750)
+    (LOGS / ".keep-days").write_text(f"{days}\n")
+    removed = prune_logs()
+    log_change("log retention changed", ("Keep logs for " + (f"{days} days" if days else "ever") + f". {removed} older records deleted."))
+    return {**logs_info(), "removed": removed}
+
+
+def logs_clear():
+    """Delete every change record of this plugin, then record that it was done (so clearing is never silent)."""
+    removed = remove_records(change_records())
+    log_change("logs cleared", f"{removed} records deleted.")
+    return {**logs_info(), "removed": removed}
+
+
 def log_change(action, details, area="Webhooks"):
     """Record a change, with who made it (shown in Updates' Logs)."""
     ensure()
@@ -226,6 +298,7 @@ def log_change(action, details, area="Webhooks"):
         os.chmod(LOGS / (ident + ".log"), 0o600)
         log.write(f"{action}\nBy: {user}\nAt: {now.astimezone().isoformat(timespec='seconds')}\n\n{details.rstrip()}\n")
     write_json(LOGS / (ident + ".json"), record)
+    prune_logs()
 
 
 def task_service(task):
@@ -670,6 +743,66 @@ def hook_save(request):
     return {"saved": name}
 
 
+# ---------- export and import: the webhooks, as a file to keep or to load on another server ----------
+EXPORT_FIELDS = ("description", "kind", "user", "timeLimit", "allowGet", "enabled", "sources", "signed", "passData", "fields")
+
+
+def settings_export():
+    """The webhooks and the listener's address settings. Secrets are left out: each webhook's secret link and signing
+    secret, and the listener's certificate. Imported webhooks get new ones."""
+    data = hooks_data()
+    hooks = []
+    for name, hook in sorted(data["hooks"].items()):
+        item = {"name": name, **{k: hook.get(k) for k in EXPORT_FIELDS if hook.get(k) is not None}}
+        if hook.get("kind") == "command":
+            try:
+                script = (HOOK_SCRIPTS / f"{name}.sh").read_text().split("\n", 2)[2].rstrip("\n")
+                if hook.get("passData") and script.startswith(f"[ -r {CALL_DATA}/"):
+                    script = script.split("\n", 1)[1] if "\n" in script else ""
+                item["command"] = script
+            except (OSError, IndexError):
+                continue
+        else:
+            item["taskName"] = hook.get("taskName")
+            item["task"] = hook.get("task")
+        hooks.append(item)
+    listener = data.get("listener") or {}
+    return {"plugin": "webhooks", "version": VERSION, "exported": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+            "hooks": hooks, "listener": {k: listener.get(k) for k in ("port", "tls", "binds") if k in listener}}
+
+
+def settings_import(request):
+    """Load an export: new webhooks are created, each with a new secret link (and signing secret, if it is signed);
+    webhooks with the same name are changed only when replace is chosen, and keep their links and secrets. The listener
+    isn't changed: turn it on in Settings."""
+    data = request.get("data")
+    if not isinstance(data, dict) or data.get("plugin") != "webhooks" or not isinstance(data.get("hooks"), list):
+        raise RuntimeError("This isn't a Webhooks export.")
+    if len(data["hooks"]) > 200:
+        raise RuntimeError("An export holds up to 200 webhooks.")
+    replace = request.get("replace") is True
+    result = {"created": [], "updated": [], "skipped": [], "failed": []}
+    for item in data["hooks"]:
+        name = item.get("name") if isinstance(item, dict) else None
+        if not isinstance(name, str) or not TASK_NAME_RE.fullmatch(name):
+            result["failed"].append({"name": str(name)[:60], "error": "Not a valid webhook name."})
+            continue
+        exists = name in hooks_data()["hooks"]
+        if exists and not replace:
+            result["skipped"].append(name)
+            continue
+        fields = {k: item.get(k) for k in (*EXPORT_FIELDS, "command", "task") if item.get(k) is not None}
+        try:
+            hook_save({**fields, "signSecret": "", **({"id": name} if exists else {"name": name})})
+            result["updated" if exists else "created"].append(name)
+        except (RuntimeError, ValueError, OSError) as error:
+            result["failed"].append({"name": name, "error": str(error)})
+    log_change("imported settings", f"Created: {', '.join(result['created']) or 'none'}\nChanged: {', '.join(result['updated']) or 'none'}\n"
+               f"Skipped (already here): {', '.join(result['skipped']) or 'none'}\n"
+               + "".join(f"Failed: {f['name']}: {f['error']}\n" for f in result["failed"]))
+    return result
+
+
 def hook_delete(name):
     data = hooks_data()
     hook = data["hooks"].pop(name, None)
@@ -1081,6 +1214,16 @@ def main(args):
         if not isinstance(value, dict):
             raise RuntimeError("Invalid request.")
         return value
+    if args == ["logs-info"]:
+        return logs_info()
+    if len(args) == 2 and args[0] == "logs-keep":
+        return logs_keep(args[1])
+    if args == ["logs-clear"]:
+        return logs_clear()
+    if args == ["settings-export"]:
+        return settings_export()
+    if args == ["settings-import"]:
+        return settings_import(request(4 * 1024 * 1024))
     if args == ["version"]:
         return {"version": VERSION}
     if args == ["migrate"]:
