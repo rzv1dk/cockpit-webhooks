@@ -16,8 +16,10 @@ jobs:
       - name: Check out
         # With git itself: this repository uses SHA-256 object names, which actions/checkout doesn't support.
         run: |
-          git clone -q "https://github.com/${{ github.repository }}.git" .
-          git checkout -q "${{ github.sha }}"
+          git clone -q "https://github.com/$GITHUB_REPOSITORY.git" .
+          # A pull request's merge commit is only reachable from its own ref, so fetch the ref this run is for.
+          git fetch -q origin "$GITHUB_REF"
+          git checkout -q "$GITHUB_SHA"
       - name: Shared kit
         shell: bash
         run: |
