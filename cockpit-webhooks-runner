@@ -20,7 +20,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 RUNNER = "/usr/local/sbin/cockpit-webhooks-runner"
 ETC = Path("/etc/cockpit-webhooks")
 STATE = Path("/var/lib/cockpit-webhooks")
