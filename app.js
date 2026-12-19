@@ -1,6 +1,6 @@
 "use strict";
 
-const VERSION = "1.5.2";
+const VERSION = "1.5.3";
 const VERSION_LABEL = VERSION;
 function h(tag, attrs, ...children) {
     const el = document.createElement(tag);
