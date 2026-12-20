@@ -96,6 +96,7 @@ sig = "sha256=" + hmac.new(b"s3cret-signing-key", body, hashlib.sha256).hexdiges
 assert m.signature_ok("s3cret-signing-key", body, {"X-Hub-Signature-256": sig})
 assert m.signature_ok("s3cret-signing-key", body, {"X-Gitea-Signature": sig[7:]})
 assert not m.signature_ok("s3cret-signing-key", body + b" ", {"X-Hub-Signature-256": sig}) and not m.signature_ok("s3cret-signing-key", body, {})
+assert not m.signature_ok("s3cret-signing-key", body, {"X-Hub-Signature-256": "sha256=\u00e9" * 3}), "other characters are a wrong signature, not an error"
 values = m.call_values(["ref", "repository.full_name", "commits.0.id", "n", "branch", "missing", "commits"], body, "application/json", "branch=dev")
 assert values == {"WEBHOOK_REF": "refs/heads/main", "WEBHOOK_REPOSITORY_FULL_NAME": "example/site", "WEBHOOK_COMMITS_0_ID": "abc",
                   "WEBHOOK_N": "3", "WEBHOOK_BRANCH": "dev", "WEBHOOK_COMMITS": '[{"id": "abc"}]'}, values
@@ -136,6 +137,22 @@ for bad in ({"signed": True, "signSecret": "short"}, {"passData": True, "fields"
         pass
     else:
         raise AssertionError(f"{bad} should be refused")
+# Files that hold secrets are private from the start; scripts are readable by root and the webhook's account only.
+assert m.HOOKS_FILE.stat().st_mode & 0o777 == 0o600 and not list(m.ETC.glob(".tmp-*"))
+assert (m.HOOK_SCRIPTS / "deploy.sh").stat().st_mode & 0o777 == 0o700, "an unknown account's script stays root only"
+assert m.script_access("root") == (0o700, (0, 0))
+import pwd
+other = next((e for e in pwd.getpwall() if e.pw_uid != 0), None)
+if other:
+    assert m.script_access(other.pw_name) == (0o750, (0, other.pw_gid))
+(m.HOOK_SCRIPTS / "deploy.sh").chmod(0o755)  # as saved before 1.5.3
+assert m.tighten_scripts() == ["limited 1 webhook scripts to root and their accounts"] and m.tighten_scripts() == []
+assert (m.HOOK_SCRIPTS / "deploy.sh").stat().st_mode & 0o777 == 0o700
+m.write_call_data("deploy", "nobody-here", {"WEBHOOK_REF": "x\ud800y"})  # odd text from a call is written, not a crash
+assert (m.CALL_DATA / "deploy.env").stat().st_mode & 0o777 == 0o600
+m.hook_save({"id": "deploy", "kind": "command", "command": "true", "user": "root", "signed": True, "passData": True, "fields": "ref"})
+assert not (m.CALL_DATA / "deploy.env").exists(), "a former account's call data is never read as another account"
+m.hook_save({"id": "deploy", "kind": "command", "command": "true", "user": "tester", "signed": True, "passData": True, "fields": "ref"})
 print("Saving webhooks with signatures, sources and call data passed.")
 
 # Export and import: secrets stay out; imported webhooks get new ones; same names only change when replacing.
@@ -199,3 +216,63 @@ env = (m.CALL_DATA / "deploy.env").read_text()
 assert "export WEBHOOK_REF=refs/heads/main" in env and "export WEBHOOK_SOURCE=127.0.0.1" in env, env
 m.subprocess.run = real_run
 print("Listener: signature, source address and call data over HTTP passed.")
+
+# A length the listener won't read: refused before anything is read.
+for length in (b"-1", b"abc", b"2000000"):
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as c:
+        c.sendall(b"POST /hook/" + token.encode() + b" HTTP/1.0\r\nContent-Length: " + length + b"\r\n\r\n")
+        answer = c.makefile("rb").read()  # the whole answer; the listener closes after it
+    assert answer.startswith(b"HTTP/1.0 400" if length != b"2000000" else b"HTTP/1.0 413"), (length, answer)
+print("Listener: refuses a bad or too large length.")
+
+# HTTPS: a client that connects and says nothing doesn't hold up the others.
+import shutil, ssl
+if shutil.which("openssl"):
+    certs = root / "certs"
+    certs.mkdir()
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(certs / "0-test.key"), "-out",
+                    str(certs / "0-test.cert"), "-days", "1", "-subj", "/CN=localhost"], check=True, capture_output=True)
+    m.COCKPIT_CERTS = certs
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        tls_port = s.getsockname()[1]
+    data = m.hooks_data()
+    data["listener"] = {"enabled": True, "port": tls_port, "tls": True, "binds": ["addr:127.0.0.1"]}
+    m.save_hooks_data(data)
+    threading.Thread(target=m.webhook_serve, daemon=True).start()
+    time.sleep(0.5)
+    silent = socket.create_connection(("127.0.0.1", tls_port))
+    context = ssl.create_default_context()
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"https://127.0.0.1:{tls_port}/hook/" + "N" * 43, data=b"", method="POST"),
+                               context=context, timeout=10)
+        raise AssertionError("an unknown link was accepted")
+    except urllib.error.HTTPError as e:
+        assert e.code == 404, e.code
+    silent.close()
+    print("Listener: a silent HTTPS client doesn't hold up other calls.")
+else:
+    print("Listener: HTTPS test skipped (no openssl).")
+
+# Calls handled at once are capped: past the cap a connection is closed at once, and the slots come back.
+m.MAX_CONNECTIONS = 2
+with socket.socket() as s:
+    s.bind(("127.0.0.1", 0))
+    cap_port = s.getsockname()[1]
+data = m.hooks_data()
+data["listener"] = {"enabled": True, "port": cap_port, "tls": False, "binds": ["addr:127.0.0.1"]}
+m.save_hooks_data(data)
+threading.Thread(target=m.webhook_serve, daemon=True).start()
+time.sleep(0.5)
+held = [socket.create_connection(("127.0.0.1", cap_port)) for _ in range(2)]
+time.sleep(0.3)
+with socket.create_connection(("127.0.0.1", cap_port), timeout=5) as extra:
+    assert extra.recv(10) == b"", "a connection past the cap is closed"
+for c in held:
+    c.close()
+time.sleep(0.3)
+with socket.create_connection(("127.0.0.1", cap_port), timeout=10) as c:
+    c.sendall(b"GET /nothing HTTP/1.0\r\n\r\n")
+    assert c.makefile("rb").read().startswith(b"HTTP/1.0 404")
+print("Listener: calls handled at once are capped.")

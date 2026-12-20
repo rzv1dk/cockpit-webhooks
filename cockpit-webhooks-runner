@@ -20,7 +20,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = "1.5.2"
+VERSION = "1.5.3"
 RUNNER = "/usr/local/sbin/cockpit-webhooks-runner"
 ETC = Path("/etc/cockpit-webhooks")
 STATE = Path("/var/lib/cockpit-webhooks")
@@ -52,6 +52,22 @@ def write_json(path, value):
             json.dump(value, f)
             f.write("\n")
         os.chmod(name, 0o600)
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+def write_private(path, text, mode=0o600, owner=None):
+    """Write a file in place of another at once, with its mode (and owner) set before any content goes in, so no other
+    account can open it on the way or keep a file the helper later fills."""
+    fd, name = tempfile.mkstemp(prefix=".tmp-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as f:
+            if owner and os.geteuid() == 0:
+                os.fchown(f.fileno(), *owner)
+            os.fchmod(f.fileno(), mode)
+            f.write(text)
         os.replace(name, path)
     finally:
         if os.path.exists(name):
@@ -359,6 +375,20 @@ RuntimeDirectory=cockpit-webhooks
 RuntimeDirectoryPreserve=yes
 ProtectHome=yes
 PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 
 [Install]
 WantedBy=multi-user.target
@@ -393,10 +423,7 @@ def hooks_data():
 
 def save_hooks_data(data):
     HOOKS_FILE.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
-    temp = HOOKS_FILE.with_suffix(".tmp")
-    temp.write_text(json.dumps(data, indent=1))
-    temp.chmod(0o600)
-    temp.replace(HOOKS_FILE)
+    write_private(HOOKS_FILE, json.dumps(data, indent=1))  # it holds every secret link: root only from the start
 
 
 def network_choices():
@@ -593,7 +620,7 @@ def signature_ok(secret, body, headers):
         given = given[7:]
     else:
         given = headers.get("X-Gitea-Signature") or headers.get("X-Gogs-Signature") or headers.get("X-Signature-256") or given
-    return bool(given) and hmac.compare_digest(want, given.strip().lower())
+    return bool(given) and hmac.compare_digest(want.encode(), given.strip().lower().encode("utf-8", "replace"))
 
 
 def call_values(fields, body, content_type, query):
@@ -645,16 +672,45 @@ def call_values(fields, body, content_type, query):
 def write_call_data(name, user, values):
     """The call's data for the command, as shell assignments only its account can read. Values are quoted, never run."""
     CALL_DATA.mkdir(parents=True, exist_ok=True, mode=0o755)
-    path = CALL_DATA / f"{name}.env"
-    temp = path.with_suffix(".tmp")
-    temp.write_text("".join(f"export {k}={shlex.quote(v)}\n" for k, v in sorted(values.items())))
-    temp.chmod(0o600)
     try:
         entry = pwd.getpwnam(user)
-        os.chown(temp, entry.pw_uid, entry.pw_gid)
-    except (KeyError, PermissionError):
-        pass
-    temp.replace(path)
+        owner = (entry.pw_uid, entry.pw_gid)
+    except KeyError:
+        owner = None
+    text = "".join(f"export {k}={shlex.quote(v)}\n" for k, v in sorted(values.items()))
+    write_private(CALL_DATA / f"{name}.env", text.encode("utf-8", "replace").decode("utf-8"), 0o600, owner)
+
+
+def forget_call_data(name):
+    """Remove a webhook's last call data, so a file its former account could change is never read as another account."""
+    (CALL_DATA / f"{name}.env").unlink(missing_ok=True)
+
+
+def script_access(user):
+    """A webhook's script may hold passwords: readable by root and the webhook's account only, never writable by it."""
+    if user and user != "root":
+        try:
+            return 0o750, (0, pwd.getpwnam(user).pw_gid)
+        except KeyError:
+            pass
+    return 0o700, (0, 0)
+
+
+def tighten_scripts():
+    """Scripts saved before 1.5.3 were readable by every account: limit each to root and its webhook's account."""
+    changed = 0
+    for name, hook in hooks_data()["hooks"].items():
+        path = HOOK_SCRIPTS / f"{name}.sh"
+        if hook.get("kind") != "command" or not TASK_NAME_RE.fullmatch(str(name)) or path.is_symlink() or not path.is_file():
+            continue
+        mode, owner = script_access(hook.get("user") or "root")
+        st = path.stat()
+        if st.st_mode & 0o7777 != mode or (os.geteuid() == 0 and (st.st_uid, st.st_gid) != owner):
+            if os.geteuid() == 0:
+                os.chown(path, *owner)
+            os.chmod(path, mode)
+            changed += 1
+    return [f"limited {changed} webhook scripts to root and their accounts"] if changed else []
 
 
 def hook_unit_text(name, hook, command_script):
@@ -729,10 +785,12 @@ def hook_save(request):
     if kind == "command":
         data_line = (f"[ -r {CALL_DATA}/{name}.env ] && . {CALL_DATA}/{name}.env  # the call's data: "
                      + ", ".join(field_env(f) for f in fields) + "\n") if pass_data else ""
-        script.write_text(f"#!/bin/sh\n{TASK_MARK} Webhook {name}.\n{data_line}{command.rstrip()}\n")
-        script.chmod(0o755)
+        mode, owner = script_access(hook["user"])
+        write_private(script, f"#!/bin/sh\n{TASK_MARK} Webhook {name}.\n{data_line}{command.rstrip()}\n", mode, owner)
     else:
         script.unlink(missing_ok=True)
+    if not old or not pass_data or (old.get("user") or "root") != hook["user"]:
+        forget_call_data(name)
     (TASK_UNITS / f"{HOOK_PREFIX}{name}.service").write_text(hook_unit_text(name, hook, script))
     tool(["systemctl", "daemon-reload"])
     data["hooks"][name] = hook
@@ -811,6 +869,7 @@ def hook_delete(name):
     tool(["systemctl", "stop", f"{HOOK_PREFIX}{name}.service"])
     (TASK_UNITS / f"{HOOK_PREFIX}{name}.service").unlink(missing_ok=True)
     (HOOK_SCRIPTS / f"{name}.sh").unlink(missing_ok=True)
+    forget_call_data(name)
     tool(["systemctl", "daemon-reload"])
     save_hooks_data(data)
     log_change(f"deleted {hook.get('description') or name}", "Its secret link no longer works.", "Webhooks")
@@ -914,6 +973,9 @@ def record_call(name, address, code):
         write_json(HOOK_CALLS, calls)
 
 
+MAX_CONNECTIONS = 64  # calls the listener handles at once
+
+
 def webhook_serve():
     """The listener (run by its systemd service). It only checks the secret and starts the webhook's
     service; the work itself runs as that service, with its own account and journal."""
@@ -940,11 +1002,21 @@ def webhook_serve():
             self.end_headers()
             self.wfile.write(body)
 
+        def handle(self):
+            if isinstance(self.connection, ssl.SSLSocket):
+                try:  # here, in the call's own thread and with its time limit, so a silent client can't hold up the others
+                    self.connection.do_handshake()
+                except (OSError, ValueError):
+                    return
+            super().handle()
+
         def handle_call(self, method):
-            length = int(self.headers.get("Content-Length") or 0)
+            length = (self.headers.get("Content-Length") or "0").strip()
+            if not re.fullmatch(r"[0-9]{1,10}", length):
+                return self.reply(400, "bad length")
+            length = int(length)
             if length > 1024 * 1024:
                 return self.reply(413, "too large")
-            body = self.rfile.read(length) if length else b""
             path, _, query = self.path.partition("?")
             match = re.fullmatch(r"/hook/([A-Za-z0-9_-]{32,64})/?", path)
             hooks = hooks_data()["hooks"]
@@ -967,6 +1039,7 @@ def webhook_serve():
             if not source_allowed(hook.get("sources") or [], address):
                 record_call(found, address, 403)
                 return self.reply(403, "address not allowed")
+            body = self.rfile.read(length) if length else b""  # only for a known link, and never more than it said
             if hook.get("signed") and not signature_ok(hook.get("signSecret", ""), body, self.headers):
                 record_call(found, address, 401)
                 return self.reply(401, "bad or missing signature")
@@ -1000,8 +1073,26 @@ def webhook_serve():
         def log_message(self, fmt, *args):
             pass
 
+    slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+
     class Server(http.server.ThreadingHTTPServer):
         daemon_threads = True
+
+        def process_request(self, request, client_address):
+            if not slots.acquire(blocking=False):  # too many open calls: refuse this one rather than run out of threads
+                self.shutdown_request(request)
+                return
+            try:
+                super().process_request(request, client_address)
+            except BaseException:
+                slots.release()
+                raise
+
+        def process_request_thread(self, request, client_address):
+            try:
+                super().process_request_thread(request, client_address)
+            finally:
+                slots.release()
 
         def __init__(self, address, device=None):
             self.device = device
@@ -1031,7 +1122,7 @@ def webhook_serve():
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(cert, key)
         for server in servers:
-            server.socket = context.wrap_socket(server.socket, server_side=True)
+            server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
     where = "all addresses" if settings["binds"] == ["all"] else ", ".join(settings["binds"])
     print(f"Listening for webhook calls ({'HTTPS' if settings['tls'] else 'HTTP'}) on port {settings['port']}, {where}.", flush=True)
     threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in servers]
@@ -1149,7 +1240,7 @@ def migrate():
     done = []
     marker = STATE / "migrated"
     if marker.exists():
-        return {"done": refresh_listener()}
+        return {"done": tighten_scripts() + refresh_listener()}
     ensure()
     ETC.mkdir(parents=True, exist_ok=True, mode=0o755)
     listener_was_on = False
@@ -1192,6 +1283,7 @@ def migrate():
                 changed += 1
     if changed:
         done.append(f"updated {changed} webhook units")
+    done += tighten_scripts()
     if has_systemd():
         tool(["systemctl", "daemon-reload"], timeout=60)
         if listener_was_on:
