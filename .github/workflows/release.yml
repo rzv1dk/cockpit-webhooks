@@ -73,19 +73,49 @@ jobs:
             build/install.sh
             build/SHA256SUMS
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write      # signs the attestation (Sigstore)
       attestations: write  # stores it with the repository
+    concurrency:
+      group: release
+      cancel-in-progress: false
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Decide whether to publish
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A version tag always publishes. A push to main publishes when VERSION names a version
+          # that has no tag yet, so merging a version bump is all a release takes.
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag="$GITHUB_REF_NAME"; publish=true
+          else
+            version=$(gh api -H "Accept: application/vnd.github.raw" "repos/$GITHUB_REPOSITORY/contents/VERSION?ref=$GITHUB_SHA" | tr -d '[:space:]')
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            tag="v$version"
+            if answer=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" 2>&1); then
+              publish=false; echo "$tag is already released: nothing to publish."
+            elif grep -q "HTTP 404" <<<"$answer"; then
+              publish=true; echo "$tag has no tag yet: publishing it from $GITHUB_SHA."
+            else
+              echo "$answer"; exit 1
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+      - if: steps.plan.outputs.publish == 'true'
+        uses: actions/download-artifact@v4
         with:
           name: cockpit-webhooks-release
           path: build
       - name: Sign release files (GitHub artifact attestation)
+        if: steps.plan.outputs.publish == 'true'
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
@@ -93,9 +123,11 @@ jobs:
             build/install.sh
             build/SHA256SUMS
       - name: Publish release
+        if: steps.plan.outputs.publish == 'true'
         env:
+          TAG: ${{ steps.plan.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" build/*.tar.gz build/install.sh build/SHA256SUMS \
-            --title "Webhooks $GITHUB_REF_NAME" --generate-notes
+          gh release create "$TAG" --target "$GITHUB_SHA" build/*.tar.gz build/install.sh build/SHA256SUMS \
+            --title "Webhooks $TAG" --generate-notes
